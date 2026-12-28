@@ -1,0 +1,305 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data, oldData) {
+      return data.createdAt == oldData.createdAt &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function isValidShop(data) {
+      return data.keys().hasAll(['name', 'shopCode', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'name', 'ownerName', 'description', 'location', 'landmarkDirections', 'logoBase64', 'shopCode', 'status',
+          'email', 'phone', 'whatsapp', 'mtnNumber', 'airtelNumber', 'zamtelNumber',
+          'acceptsCash', 'acceptsMtn', 'acceptsAirtel', 'acceptsZamtel',
+          'openingHours', 'operatingHoursJson', 'capabilitiesJson', 'customCapabilitiesJson',
+          'latitude', 'longitude', 'onboardingCompleted',
+          'priceBw', 'priceColor', 'staplePrice', 'bindingPrice', 'laminationPrice', 'holePunchPrice',
+          'deliveryAvailable', 'deliveryFlatRateEnabled', 'deliveryFlatFee',
+          'deliveryBaseFee', 'deliveryBaseKm', 'deliveryExtraPerKm', 'deliveryFreeAbove',
+          'rushStandard', 'rushExpress', 'rushUrgent',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.shopCode is string && data.shopCode.size() >= 1 && data.shopCode.size() <= 20 &&
+        data.status in ['active', 'paused', 'closed'] &&
+        (!('ownerName' in data) || data.ownerName.size() <= 120) &&
+        (!('description' in data) || data.description.size() <= 600) &&
+        (!('location' in data) || data.location.size() <= 240) &&
+        (!('landmarkDirections' in data) || data.landmarkDirections.size() <= 240) &&
+        isOptString(data, 'logoBase64', 45000) &&
+        (!('email' in data) || data.email.size() <= 160) &&
+        (!('phone' in data) || data.phone.size() <= 40) &&
+        (!('whatsapp' in data) || data.whatsapp.size() <= 40) &&
+        (!('mtnNumber' in data) || data.mtnNumber.size() <= 40) &&
+        (!('airtelNumber' in data) || data.airtelNumber.size() <= 40) &&
+        (!('zamtelNumber' in data) || data.zamtelNumber.size() <= 40) &&
+        (!('openingHours' in data) || data.openingHours.size() <= 240) &&
+        (!('operatingHoursJson' in data) || data.operatingHoursJson.size() <= 4000) &&
+        (!('capabilitiesJson' in data) || data.capabilitiesJson.size() <= 6000) &&
+        (!('customCapabilitiesJson' in data) || data.customCapabilitiesJson.size() <= 8000) &&
+        (!('latitude' in data) || (data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || (data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('priceBw' in data) || (data.priceBw >= 0 && data.priceBw <= 10000)) &&
+        (!('priceColor' in data) || (data.priceColor >= 0 && data.priceColor <= 10000)) &&
+        (!('deliveryBaseFee' in data) || (data.deliveryBaseFee >= 0 && data.deliveryBaseFee <= 10000)) &&
+        (!('deliveryFlatFee' in data) || (data.deliveryFlatFee >= 0 && data.deliveryFlatFee <= 10000)) &&
+        (!('deliveryFreeAbove' in data) || (data.deliveryFreeAbove >= 0 && data.deliveryFreeAbove <= 100000)) &&
+        (!('rushStandard' in data) || (data.rushStandard >= 0.5 && data.rushStandard <= 20)) &&
+        (!('rushExpress' in data) || (data.rushExpress >= 0.5 && data.rushExpress <= 20)) &&
+        (!('rushUrgent' in data) || (data.rushUrgent >= 0.5 && data.rushUrgent <= 20));
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['shopId', 'customerName', 'source', 'status', 'pickupCode', 'total', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'shopId', 'customerName', 'source', 'status', 'fileName',
+          'totalPages', 'colorPages', 'bwPages', 'copies', 'finishingSummary',
+          'deliveryMethod', 'deliveryAddress', 'total', 'shopPayout',
+          'pickupCode', 'folderTag', 'paymentMethod', 'paymentStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() <= 120 &&
+        data.source is string && data.source in ['lan', 'online', 'manual'] &&
+        data.status is string && data.status in ['requested', 'quoted', 'printing', 'ready_for_pickup', 'out_for_delivery', 'completed', 'disputed', 'cancelled'] &&
+        data.pickupCode is string && data.pickupCode.size() >= 1 && data.pickupCode.size() <= 16 &&
+        data.total is number && data.total >= 0 && data.total <= 1000000 &&
+        isOptString(data, 'fileName', 240) &&
+        isOptNumber(data, 'totalPages', 0, 100000) &&
+        isOptNumber(data, 'colorPages', 0, 100000) &&
+        isOptNumber(data, 'bwPages', 0, 100000) &&
+        isOptNumber(data, 'copies', 1, 10000) &&
+        isOptString(data, 'finishingSummary', 240) &&
+        (!('deliveryMethod' in data) || data.deliveryMethod in ['in_shop', 'pickup', 'delivery']) &&
+        isOptString(data, 'deliveryAddress', 240) &&
+        isOptNumber(data, 'shopPayout', 0, 1000000) &&
+        isOptString(data, 'folderTag', 40) &&
+        isOptString(data, 'paymentMethod', 40) &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid', 'escrow']);
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['localId', 'title', 'category', 'amount', 'paymentMethod', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['localId', 'title', 'category', 'amount', 'paymentMethod', 'note', 'recordedAtMillis', 'createdAt', 'updatedAt']) &&
+        data.localId is number && data.localId >= 0 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        isOptString(data, 'note', 400) &&
+        isOptNumber(data, 'recordedAtMillis', 0, 9999999999999);
+    }
+
+    function isValidCashSale(data) {
+      return data.keys().hasAll(['localId', 'description', 'pages', 'amount', 'paymentMethod', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['localId', 'description', 'pages', 'amount', 'paymentMethod', 'recordedAtMillis', 'createdAt', 'updatedAt']) &&
+        data.localId is number && data.localId >= 0 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+        data.pages is number && data.pages >= 1 && data.pages <= 100000 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        isOptNumber(data, 'recordedAtMillis', 0, 9999999999999);
+    }
+
+    match /users/{userId}/shops/{shopId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(shopId) && isValidShop(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(shopId) && isValidShop(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/orders/{orderId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(orderId) && isValidOrder(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(orderId) && isValidOrder(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/expenses/{expenseId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(expenseId) && isValidExpense(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(expenseId) && isValidExpense(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/cashSales/{saleId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(saleId) && isValidCashSale(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(saleId) && isValidCashSale(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    function isValidPublicShop(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'shopCode', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerUid', 'name', 'description', 'location', 'landmarkDirections', 'logoBase64', 'shopCode', 'status',
+          'phone', 'whatsapp', 'openingHours', 'operatingHoursJson', 'capabilitiesJson', 'customCapabilitiesJson',
+          'lanServerUrl', 'onlineWebBaseUrl',
+          'acceptsCash', 'acceptsMtn', 'acceptsAirtel', 'acceptsZamtel',
+          'latitude', 'longitude', 'deliveryAvailable',
+          'priceBw', 'priceColor', 'staplePrice', 'bindingPrice', 'laminationPrice', 'holePunchPrice',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.shopCode is string && data.shopCode.size() >= 1 && data.shopCode.size() <= 20 &&
+        data.status in ['active', 'paused', 'closed'] &&
+        isOptString(data, 'description', 600) &&
+        isOptString(data, 'location', 240) &&
+        isOptString(data, 'landmarkDirections', 240) &&
+        isOptString(data, 'logoBase64', 45000) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'whatsapp', 40) &&
+        isOptString(data, 'openingHours', 240) &&
+        isOptString(data, 'operatingHoursJson', 4000) &&
+        isOptString(data, 'capabilitiesJson', 6000) &&
+        isOptString(data, 'customCapabilitiesJson', 8000) &&
+        isOptString(data, 'lanServerUrl', 240) &&
+        isOptString(data, 'onlineWebBaseUrl', 240) &&
+        isOptBool(data, 'acceptsCash') &&
+        isOptBool(data, 'acceptsMtn') &&
+        isOptBool(data, 'acceptsAirtel') &&
+        isOptBool(data, 'acceptsZamtel') &&
+        isOptBool(data, 'deliveryAvailable') &&
+        isOptNumber(data, 'latitude', -90, 90) &&
+        isOptNumber(data, 'longitude', -180, 180) &&
+        isOptNumber(data, 'priceBw', 0, 10000) &&
+        isOptNumber(data, 'priceColor', 0, 10000) &&
+        isOptNumber(data, 'staplePrice', 0, 10000) &&
+        isOptNumber(data, 'bindingPrice', 0, 10000) &&
+        isOptNumber(data, 'laminationPrice', 0, 10000) &&
+        isOptNumber(data, 'holePunchPrice', 0, 10000);
+    }
+
+    function isValidShopReview(data) {
+      return data.keys().hasAll(['reviewerUid', 'rating', 'vote', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['reviewerUid', 'reviewerName', 'rating', 'vote', 'comment', 'createdAt', 'updatedAt']) &&
+        data.reviewerUid is string && data.reviewerUid == request.auth.uid &&
+        isOptString(data, 'reviewerName', 100) &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.vote is string && data.vote in ['', 'like', 'dislike'] &&
+        isOptString(data, 'comment', 500);
+    }
+
+    function isValidRemoteOrder(data) {
+      return data.keys().hasAll([
+          'shopId', 'shopCode', 'shopName', 'customerUid', 'customerName',
+          'fileName', 'bwPages', 'colorPages', 'copies', 'total',
+          'pickupCode', 'status', 'paymentMethod', 'deliveryMethod',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'shopId', 'shopCode', 'shopName', 'customerUid', 'customerName', 'customerPhone',
+          'fileName', 'bwPages', 'colorPages', 'copies', 'finishingSummary',
+          'deliveryMethod', 'deliveryAddress', 'paymentMethod', 'paymentStatus',
+          'note', 'folderTag', 'total', 'pickupCode', 'status', 'source',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+        data.shopCode is string && data.shopCode.size() >= 1 && data.shopCode.size() <= 20 &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+        data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        isOptString(data, 'customerPhone', 40) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 240 &&
+        data.bwPages is number && data.bwPages >= 0 && data.bwPages <= 100000 &&
+        data.colorPages is number && data.colorPages >= 0 && data.colorPages <= 100000 &&
+        data.copies is number && data.copies >= 1 && data.copies <= 10000 &&
+        isOptString(data, 'finishingSummary', 240) &&
+        data.deliveryMethod in ['in_shop', 'pickup', 'delivery'] &&
+        isOptString(data, 'deliveryAddress', 240) &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid', 'escrow']) &&
+        isOptString(data, 'note', 500) &&
+        isOptString(data, 'folderTag', 40) &&
+        data.total is number && data.total >= 0 && data.total <= 1000000 &&
+        data.pickupCode is string && data.pickupCode.size() >= 1 && data.pickupCode.size() <= 16 &&
+        data.status in ['requested', 'quoted', 'printing', 'ready_for_pickup', 'out_for_delivery', 'completed', 'disputed', 'cancelled'] &&
+        (!('source' in data) || data.source in ['online', 'web', 'lan', 'manual']);
+    }
+
+    match /public_shops/{shopId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(shopId) && incoming().ownerUid == request.auth.uid &&
+        isValidPublicShop(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isSignedIn() && existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        isValidPublicShop(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      match /reviews/{reviewerUid} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn() && request.auth.uid == reviewerUid &&
+          isValidShopReview(incoming()) && hasValidTimestampsOnCreate(incoming());
+        allow update: if isSignedIn() && request.auth.uid == reviewerUid &&
+          existing().reviewerUid == request.auth.uid &&
+          isValidShopReview(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+        allow delete: if isSignedIn() && request.auth.uid == reviewerUid;
+      }
+
+      match /remote_orders/{orderId} {
+        allow get, list: if isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(orderId) &&
+          incoming().customerUid == request.auth.uid &&
+          incoming().shopId == shopId &&
+          isValidRemoteOrder(incoming()) && hasValidTimestampsOnCreate(incoming());
+        allow update: if isSignedIn() &&
+          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid &&
+          incoming().customerUid == existing().customerUid &&
+          incoming().shopId == existing().shopId &&
+          isValidRemoteOrder(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+        allow delete: if isSignedIn() && (
+          existing().customerUid == request.auth.uid ||
+          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid
+        );
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

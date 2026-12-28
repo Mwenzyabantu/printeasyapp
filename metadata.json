@@ -1,0 +1,6 @@
+{
+  "name": "Print Easy",
+  "description": "Shop owner app for managing a print shop, pinning your location on a map, hosting an offline QR walk-in web portal, tracking physical pickup folders, and managing cash flow and profit.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

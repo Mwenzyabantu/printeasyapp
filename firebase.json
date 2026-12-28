@@ -1,0 +1,26 @@
+{
+  "firestore": {
+    "database": "ai-studio-android-printeas-f0bf146f-ff33-4152-87fc-f304d9610916",
+    "rules": "firestore.rules"
+  },
+  "hosting": {
+    "public": "webapp",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    },
+    "singleProjectMode": true
+  }
+}

@@ -1,0 +1,138 @@
+{
+  "entities": {
+    "ShopProfile": {
+      "title": "ShopProfile",
+      "description": "Shop owner's Print Easy business profile, contacts, structured hours, location, capabilities, and pricing.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 600 },
+        "location": { "type": "string", "maxLength": 240 },
+        "shopCode": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "paused", "closed"] },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "mtnNumber": { "type": "string", "maxLength": 40 },
+        "airtelNumber": { "type": "string", "maxLength": 40 },
+        "zamtelNumber": { "type": "string", "maxLength": 40 },
+        "acceptsCash": { "type": "boolean" },
+        "acceptsMtn": { "type": "boolean" },
+        "acceptsAirtel": { "type": "boolean" },
+        "acceptsZamtel": { "type": "boolean" },
+        "openingHours": { "type": "string", "maxLength": 240 },
+        "operatingHoursJson": { "type": "string", "maxLength": 4000 },
+        "capabilitiesJson": { "type": "string", "maxLength": 6000 },
+        "customCapabilitiesJson": { "type": "string", "maxLength": 8000 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "onboardingCompleted": { "type": "boolean" },
+        "priceBw": { "type": "number" },
+        "priceColor": { "type": "number" },
+        "staplePrice": { "type": "number" },
+        "bindingPrice": { "type": "number" },
+        "laminationPrice": { "type": "number" },
+        "holePunchPrice": { "type": "number" },
+        "deliveryAvailable": { "type": "boolean" },
+        "deliveryFlatRateEnabled": { "type": "boolean" },
+        "deliveryFlatFee": { "type": "number" },
+        "deliveryBaseFee": { "type": "number" },
+        "deliveryBaseKm": { "type": "number" },
+        "deliveryExtraPerKm": { "type": "number" },
+        "deliveryFreeAbove": { "type": "number" },
+        "rushStandard": { "type": "number" },
+        "rushExpress": { "type": "number" },
+        "rushUrgent": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "shopCode", "status", "createdAt", "updatedAt"]
+    },
+    "PrintOrder": {
+      "title": "PrintOrder",
+      "description": "Metadata for a print job in the shop owner's queue.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "source": { "type": "string", "enum": ["lan", "online", "manual"] },
+        "status": {
+          "type": "string",
+          "enum": ["requested", "quoted", "printing", "ready_for_pickup", "out_for_delivery", "completed", "disputed", "cancelled"]
+        },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "totalPages": { "type": "integer" },
+        "colorPages": { "type": "integer" },
+        "bwPages": { "type": "integer" },
+        "copies": { "type": "integer" },
+        "finishingSummary": { "type": "string", "maxLength": 240 },
+        "deliveryMethod": { "type": "string", "enum": ["in_shop", "pickup", "delivery"] },
+        "deliveryAddress": { "type": "string", "maxLength": 240 },
+        "total": { "type": "number" },
+        "shopPayout": { "type": "number" },
+        "pickupCode": { "type": "string", "maxLength": 16 },
+        "folderTag": { "type": "string", "maxLength": 40 },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "escrow"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["shopId", "customerName", "source", "status", "pickupCode", "total", "createdAt", "updatedAt"]
+    },
+    "ShopExpense": {
+      "title": "ShopExpense",
+      "description": "Recorded shop business expense entry.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "integer" },
+        "title": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "note": { "type": "string", "maxLength": 400 },
+        "recordedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "title", "category", "amount", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "CashSale": {
+      "title": "CashSale",
+      "description": "Walk-in cash or mobile money sale entry.",
+      "type": "object",
+      "properties": {
+        "localId": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 200 },
+        "pages": { "type": "integer" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "recordedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["localId", "description", "pages", "amount", "paymentMethod", "createdAt", "updatedAt"]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}/shops/{shopId}": {
+      "schema": { "$ref": "#/entities/ShopProfile" },
+      "description": "Private shop owner profile synced from the device."
+    },
+    "/users/{userId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PrintOrder" },
+      "description": "Synced print order metadata belonging to the shop owner."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ShopExpense" },
+      "description": "Synced shop expense entries belonging to the shop owner."
+    },
+    "/users/{userId}/cashSales/{saleId}": {
+      "schema": { "$ref": "#/entities/CashSale" },
+      "description": "Synced walk-in sale entries belonging to the shop owner."
+    }
+  }
+}

@@ -1,0 +1,158 @@
+# Printeasy — Platform Logic, Features, Workflows & Pricing
+
+This document provides a clean, complete, end‑to‑end explanation of how the Printeasy platform functions — covering features, workflows for both customers and shop owners, order lifecycle logic, pricing rules, and operational behavior.
+
+---
+
+## 1. Mission
+
+Printeasy connects customers with local print shops. Users upload print jobs, get instant and automated analysis, receive pricing and ETAs, choose delivery or pickup, and have shops print the documents — all protected by escrow, proof-of-print, and a clear dispute-resolution system.
+
+---
+
+## 2. Core Features
+
+### 2.1 Document Ingestion & Analysis
+
+* Upload to sandbox storage.
+* Auto-detect: page count, color/B&W pages, page sizes, mixed pages, images vs text.
+* Offer suggestions such as converting text pages to B/W.
+* Metadata stripping + malware scanning for safety.
+
+### 2.2 Pricing Engine
+
+* Computes printing cost based on B/W & color pages.
+* Adds finishing (stapling, binding, lamination, duplex, etc.).
+* Calculates delivery using distance + quantity with exponential falloff.
+* Applies rush multipliers.
+* Outputs final price, delivery fee, shop payout and platform commission.
+
+### 2.3 Order Lifecycle
+
+State machine:
+`requested → quoted → accepted/declined → paid_reserved/pay_on_collection → printing → printed → ready_for_pickup / out_for_delivery → completed → archived`
+
+### 2.4 Escrow & Payments
+
+* Escrow holds money until customer confirms or auto-release timer completes.
+* Pay-on-collection option available.
+* Supports card, mobile money, or digital wallet.
+
+### 2.5 Proof-of-Print & Pickup Codes
+
+* Shop uploads photo/scan of printed job before marking as printed.
+* System generates single-use pickup codes.
+* Codes support delegated pickup.
+
+### 2.6 In-Shop Quick Mode
+
+* QR-based connection to the shop.
+* Optional local/Bluetooth/WebUSB transfer for fast offline submission.
+
+### 2.7 Security & Privacy
+
+* Every uploaded file sandboxed.
+* Metadata stripped automatically.
+* Virus/malware scan before shop receives the file.
+* Auto-deletion after configurable retention.
+
+### 2.8 Business Dashboard
+
+* View orders, accept/decline jobs, upload proof-of-print.
+* Control pricing (B/W, color, finishes).
+* Control delivery pricing gradient.
+* Set shop capacity (pages/hour), hours, rush tiers.
+* Inventory warnings (paper/toner low).
+
+---
+
+## 3. End‑to‑End Workflows
+
+### 3.1 Customer Workflow
+
+1. Customer searches for shops (closest, cheapest, best-rated).
+2. Uploads file → automatic analysis.
+3. Selects B/W or color, pages, and finishing.
+4. Chooses pickup/delivery and urgency.
+5. Submits order.
+6. Shop accepts with final price & ETA.
+7. Customer pays via escrow (or chooses pay-on-collection).
+8. Shop prints job and uploads proof.
+9. Pickup or delivery occurs.
+10. Customer confirms job → order completes.
+
+### 3.2 Shop Workflow
+
+1. Receives `requested` order.
+2. Reviews file and auto-analysis.
+3. Accepts/declines; sets ETA and optional price adjustments.
+4. Prints job, uploads proof.
+5. Marks order as ready or out-for-delivery.
+6. Completes order when customer confirms.
+7. Receives payout.
+
+---
+
+## 4. Pricing Logic
+
+### 4.1 Printing Cost
+
+`printing_cost = (bw_pages * bw_price) + (color_pages * color_price)`
+
+### 4.2 Finishing Cost
+
+Each finishing option has a unit price.
+`finishing_cost = Σ(option_price * quantity)`
+
+### 4.3 Delivery Cost
+
+Using exponential falloff model:
+`delivery_fee = max(min_charge, base_km_rate * distance * exp(-gradient * quantity))`
+
+### 4.4 Rush Pricing
+
+`total_before_commission = (printing_cost + finishing_cost + delivery_fee) * rush_multiplier`
+
+### 4.5 Platform Commission
+
+`platform_fee = percentage_of_total OR flat_fee`
+
+`shop_payout = total_before_commission - platform_fee`
+
+---
+
+## 5. Order States Detailed
+
+* **requested**: customer submitted.
+* **quoted**: shop proposes final price & ETA.
+* **accepted**: customer-ready job.
+* **paid_reserved**: escrow funds locked.
+* **printing**: shop performing job.
+* **printed**: proof-of-print uploaded.
+* **ready_for_pickup**: waiting for customer.
+* **out_for_delivery**: courier out.
+* **completed**: customer confirms / auto-release.
+* **disputed**: customer raises issue.
+* **resolved**: resolution applied.
+* **archived**: closed.
+
+---
+
+## 6. Disputes & Refunds
+
+* Customer can dispute within the dispute window.
+* Payout frozen until review.
+* Proof-of-print is primary evidence.
+* Resolution: full refund, partial refund, or uphold shop.
+* Auto-resolution if customer inactive.
+
+---
+
+## 7. Policies
+
+* Verified shops only.
+* Enforced data privacy.
+* Clear refund policy.
+* Automatic cleanup of old files.
+
+---
