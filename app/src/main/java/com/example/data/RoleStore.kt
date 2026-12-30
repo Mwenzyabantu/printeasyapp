@@ -5,6 +5,7 @@ import android.content.Context
 enum class AppRole(val key: String) {
     CUSTOMER("customer"),
     SHOP_OWNER("shop_owner"),
+    SHOP_STAFF("shop_staff"),
     FOUNDER("founder");
 
     companion object {
@@ -15,9 +16,15 @@ enum class AppRole(val key: String) {
 object RoleStore {
     private const val PREFS_NAME = "print_easy_role_prefs"
     private const val KEY_ROLE = "active_role"
+    private const val KEY_STAFF_SHOP_ID = "staff_shop_public_id"
+    private const val KEY_STAFF_SHOP_NAME = "staff_shop_name"
+    private const val KEY_STAFF_SHOP_CODE = "staff_shop_code"
+    private const val KEY_APPROVED_FOUNDER_SESSION = "approved_founder_session"
+
+    const val AUTHORIZED_FOUNDER_EMAIL = "mwenyabantumwenda@gmail.com"
 
     private val AUTHORIZED_FOUNDER_EMAILS = setOf(
-        "mwenyabantumwenda@gmail.com",
+        AUTHORIZED_FOUNDER_EMAIL,
     )
 
     fun load(context: Context): AppRole {
@@ -32,10 +39,43 @@ object RoleStore {
             .apply()
     }
 
+    fun setApprovedFounderSession(context: Context, approved: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_APPROVED_FOUNDER_SESSION, approved)
+            .apply()
+    }
+
+    fun isApprovedFounderSession(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_APPROVED_FOUNDER_SESSION, false)
+
+    fun saveStaffShop(context: Context, shopPublicId: String, shopName: String, shopCode: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_STAFF_SHOP_ID, shopPublicId)
+            .putString(KEY_STAFF_SHOP_NAME, shopName)
+            .putString(KEY_STAFF_SHOP_CODE, shopCode)
+            .apply()
+    }
+
+    fun loadStaffShopId(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STAFF_SHOP_ID, "").orEmpty()
+
+    fun loadStaffShopName(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STAFF_SHOP_NAME, "").orEmpty()
+
+    fun loadStaffShopCode(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_STAFF_SHOP_CODE, "").orEmpty()
+
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_ROLE)
+            .remove(KEY_STAFF_SHOP_ID)
+            .remove(KEY_STAFF_SHOP_NAME)
+            .remove(KEY_STAFF_SHOP_CODE)
+            .remove(KEY_APPROVED_FOUNDER_SESSION)
             .apply()
     }
 

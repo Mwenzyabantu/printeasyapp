@@ -29,8 +29,10 @@ data class DocumentAnalysisResult(
  */
 object DocumentAnalyzer {
 
-    const val MAX_UPLOAD_BYTES = 25L * 1024L * 1024L // 25 MB
-    private val ALLOWED_EXTENSIONS = setOf("pdf", "png", "jpg", "jpeg", "webp", "txt")
+    private val ALLOWED_EXTENSIONS = setOf(
+        "pdf", "png", "jpg", "jpeg", "webp", "txt",
+        "doc", "docx", "ppt", "pptx", "xls", "xlsx", "csv", "rtf", "odt", "zip",
+    )
 
     fun getUploadsDir(filesDir: File): File {
         return File(filesDir, "print_jobs").apply {
@@ -59,6 +61,14 @@ object DocumentAnalyzer {
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
         "txt" -> "text/plain"
+        "csv" -> "text/csv"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "zip" -> "application/zip"
         else -> "application/octet-stream"
     }
 
@@ -69,28 +79,24 @@ object DocumentAnalyzer {
         val uniqueName = "${UUID.randomUUID().toString().take(8)}_${baseWithoutExt}.$ext"
         val dest = File(getUploadsDir(filesDir), uniqueName)
 
-        var totalWritten = 0L
-        dest.outputStream().use { out ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read == -1) break
-                totalWritten += read
-                if (totalWritten > MAX_UPLOAD_BYTES) {
-                    dest.delete()
-                    throw IllegalArgumentException("File exceeds maximum allowed size (25 MB).")
+        try {
+            dest.outputStream().buffered(64 * 1024).use { out ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read == -1) break
+                    out.write(buf, 0, read)
                 }
-                out.write(buf, 0, read)
+                out.flush()
             }
-            out.flush()
+        } catch (e: Exception) {
+            dest.delete()
+            throw e
         }
         return dest
     }
 
     fun saveBytes(filesDir: File, originalName: String, bytes: ByteArray): File {
-        if (bytes.size.toLong() > MAX_UPLOAD_BYTES) {
-            throw IllegalArgumentException("File exceeds maximum allowed size (25 MB).")
-        }
         return bytes.inputStream().use { saveStream(filesDir, originalName, it) }
     }
 
@@ -121,15 +127,16 @@ object DocumentAnalyzer {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     val pageCount = renderer.pageCount.coerceAtLeast(1)
-                    // Sample up to 24 pages for fast color vs B&W detection.
-                    val sampleLimit = minOf(pageCount, 24)
+                    // Inspect every page up to 100 pages for exact B&W vs Color counts; proportionally estimate only above 100.
+                    val sampleLimit = minOf(pageCount, 100)
                     var sampledColor = 0
                     for (i in 0 until sampleLimit) {
-                        renderer.openPage(i).use { page ->
-                            val w = 72
+                        val pageIdx = if (pageCount <= sampleLimit) i else ((i.toFloat() / sampleLimit) * pageCount).toInt().coerceIn(0, pageCount - 1)
+                        renderer.openPage(pageIdx).use { page ->
+                            val w = 96
                             val h = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * w)
                                 .toInt()
-                                .coerceIn(48, 120)
+                                .coerceIn(64, 160)
                             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                             try {
                                 bitmap.eraseColor(Color.WHITE)
@@ -143,7 +150,7 @@ object DocumentAnalyzer {
                     val estimatedColor = if (pageCount <= sampleLimit) {
                         sampledColor
                     } else {
-                        ((sampledColor.toFloat() / sampleLimit) * pageCount).toInt()
+                        kotlin.math.round((sampledColor.toFloat() / sampleLimit) * pageCount).toInt()
                             .coerceIn(0, pageCount)
                     }
                     DocumentAnalysisResult(
@@ -154,8 +161,8 @@ object DocumentAnalyzer {
                         fileSizeBytes = file.length(),
                         totalPages = pageCount,
                         colorPages = estimatedColor,
-                        bwPages = pageCount - estimatedColor,
-                        detectionMethod = "PdfRenderer",
+                        bwPages = (pageCount - estimatedColor).coerceAtLeast(0),
+                        detectionMethod = if (pageCount <= sampleLimit) "PdfRenderer (exact)" else "PdfRenderer (100p sample)",
                     )
                 }
             }

@@ -134,19 +134,105 @@ object RouteService {
      * connect directly over local Wi-Fi without using mobile data bundles.
      */
     suspend fun isLanServerReachable(lanUrl: String?): Boolean = withContext(Dispatchers.IO) {
-        val clean = lanUrl?.trim().orEmpty()
+        val clean = lanUrl?.trim()?.trimEnd('/').orEmpty()
         if (!clean.startsWith("http://", ignoreCase = true) && !clean.startsWith("https://", ignoreCase = true)) {
             return@withContext false
         }
         var conn: HttpURLConnection? = null
         try {
-            conn = (URL(clean).openConnection() as HttpURLConnection).apply {
+            val pingUrl = if (clean.endsWith("/api/ping")) clean else "$clean/api/ping"
+            conn = (URL(pingUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 1400
-                readTimeout = 1400
+                connectTimeout = 1300
+                readTimeout = 1300
                 instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
             }
-            conn.responseCode in 200..399
+            if (conn.responseCode !in 200..299) return@withContext false
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            body.contains("Print Easy", ignoreCase = true) || body.contains("\"lan\":true", ignoreCase = true)
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Fetches live order status from the shop's LAN server without using mobile data.
+     */
+    suspend fun fetchLanOrderMessages(lanUrl: String, idOrCode: String): List<org.json.JSONObject>? =
+        withContext(Dispatchers.IO) {
+            val clean = lanUrl.trim().trimEnd('/')
+            if (clean.isEmpty() || idOrCode.isBlank()) return@withContext null
+            var conn: HttpURLConnection? = null
+            try {
+                val safeId = java.net.URLEncoder.encode(idOrCode, "UTF-8")
+                conn = (URL("$clean/api/orders/$safeId/messages").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 1500
+                    readTimeout = 1800
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) return@withContext null
+                val arr = org.json.JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                buildList(arr.length()) {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(it) }
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+    suspend fun postLanOrderMessage(
+        lanUrl: String,
+        idOrCode: String,
+        senderRole: String,
+        senderName: String,
+        message: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val clean = lanUrl.trim().trimEnd('/')
+        if (clean.isEmpty() || idOrCode.isBlank() || message.isBlank()) return@withContext false
+        var conn: HttpURLConnection? = null
+        try {
+            val safeId = java.net.URLEncoder.encode(idOrCode, "UTF-8")
+            val payload = JSONObject().apply {
+                put("senderRole", senderRole)
+                put("senderName", senderName.take(100))
+                put("message", message.take(1000))
+            }.toString().toByteArray(Charsets.UTF_8)
+            conn = (URL("$clean/api/orders/$safeId/messages").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 1500
+                readTimeout = 2000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                outputStream.use { it.write(payload) }
+            }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun cancelLanOrder(lanUrl: String, idOrCode: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = lanUrl.trim().trimEnd('/')
+        if (clean.isEmpty() || idOrCode.isBlank()) return@withContext false
+        var conn: HttpURLConnection? = null
+        try {
+            val safeId = java.net.URLEncoder.encode(idOrCode, "UTF-8")
+            conn = (URL("$clean/api/orders/$safeId/cancel").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 1500
+                readTimeout = 2000
+            }
+            conn.responseCode in 200..299
         } catch (_: Exception) {
             false
         } finally {

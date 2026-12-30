@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,18 +16,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -39,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,19 +44,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.OrderStatus
 import com.example.domain.PricingEngine
-import com.example.ui.components.ModalSectionCard
-import com.example.ui.components.PrintEasyModalSheet
-import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalStatusColors
 import com.example.viewmodel.ShopOwnerState
 import com.example.viewmodel.ShopOwnerViewModel
@@ -67,439 +63,196 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private enum class FinancePeriod(val label: String, val days: Int?) {
-    TODAY("Today", 1),
-    WEEK("7D", 7),
-    MONTH("30D", 30),
-    ALL("All", null),
-}
-
-private data class LedgerItem(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val amount: Double,
-    val isInflow: Boolean,
-    val paymentMethod: String,
-    val timestampMillis: Long,
-    val onDelete: (() -> Unit)? = null,
-)
-
 @Composable
 fun FinanceScreen(
     state: ShopOwnerState,
     viewModel: ShopOwnerViewModel,
-    onExportCsv: (String) -> Unit,
+    onExportCsv: (fileName: String, csv: String) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val sc = LocalStatusColors.current
-    var period by remember { mutableStateOf(FinancePeriod.WEEK) }
-    var showAddSale by remember { mutableStateOf(false) }
-    var showAddExpense by remember { mutableStateOf(false) }
+    val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.US) }
 
-    val cutoffMillis = remember(period) {
-        period.days?.let { days ->
-            Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                add(Calendar.DAY_OF_YEAR, -(days - 1))
-            }.timeInMillis
-        } ?: 0L
-    }
+    var showTrendDialog by remember { mutableStateOf(false) }
+    var showAddSaleDialog by remember { mutableStateOf(false) }
+    var showAddExpenseDialog by remember { mutableStateOf(false) }
+    var filterTab by remember { mutableStateOf("overview") } // overview | sales | expenses
 
-    val filteredOrders = remember(state.orders, cutoffMillis) {
-        state.orders.filter { it.status == OrderStatus.COMPLETED.key && it.updatedAtMillis >= cutoffMillis }
+    val completedRevenue = remember(state.orders) {
+        state.orders.filter { it.status == OrderStatus.COMPLETED.key }.sumOf { it.shopPayout }
     }
-    val filteredSales = remember(state.cashSales, cutoffMillis) {
-        state.cashSales.filter { it.createdAtMillis >= cutoffMillis }
-    }
-    val filteredExpenses = remember(state.expenses, cutoffMillis) {
-        state.expenses.filter { it.createdAtMillis >= cutoffMillis }
-    }
+    val walkInRevenue = remember(state.cashSales) { state.cashSales.sumOf { it.amount } }
+    val totalIncome = completedRevenue + walkInRevenue
+    val totalExpenses = remember(state.expenses) { state.expenses.sumOf { it.amount } }
+    val netProfit = totalIncome - totalExpenses
 
-    val totalIn = remember(filteredOrders, filteredSales) {
-        filteredOrders.sumOf { it.shopPayout } + filteredSales.sumOf { it.amount }
-    }
-    val totalOut = remember(filteredExpenses) {
-        filteredExpenses.sumOf { it.amount }
-    }
-    val netProfit = totalIn - totalOut
-
-    val paymentBreakdown = remember(filteredOrders, filteredSales) {
-        val cash = filteredOrders.filter { it.paymentMethod == "cash" }.sumOf { it.shopPayout } +
-            filteredSales.filter { it.paymentMethod == "cash" }.sumOf { it.amount }
-        val momo = filteredOrders.filter { it.paymentMethod in listOf("mobile_money", "airtel_money", "mtn_momo") }.sumOf { it.shopPayout } +
-            filteredSales.filter { it.paymentMethod in listOf("mobile_money", "airtel_money", "mtn_momo") }.sumOf { it.amount }
-        val other = (totalIn - cash - momo).coerceAtLeast(0.0)
-        Triple(cash, momo, other)
-    }
-
-    val sevenDayBars = remember(state.orders, state.cashSales, state.expenses) {
-        val cal = Calendar.getInstance()
-        val dayFmt = SimpleDateFormat("EE", Locale.getDefault())
-        (6 downTo 0).map { ago ->
-            val start = (cal.clone() as Calendar).apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                add(Calendar.DAY_OF_YEAR, -ago)
-            }.timeInMillis
-            val end = start + 86_400_000L
-            val dayIn = state.orders.filter { it.status == OrderStatus.COMPLETED.key && it.updatedAtMillis in start until end }.sumOf { it.shopPayout } +
-                state.cashSales.filter { it.createdAtMillis in start until end }.sumOf { it.amount }
-            val dayOut = state.expenses.filter { it.createdAtMillis in start until end }.sumOf { it.amount }
-            Triple(dayFmt.format(Date(start)).take(2), dayIn, dayOut)
-        }
-    }
-
-    val ledger = remember(filteredOrders, filteredSales, filteredExpenses) {
-        buildList {
-            filteredOrders.forEach { o ->
-                add(
-                    LedgerItem(
-                        id = "ord_${o.id}",
-                        title = o.customerName.ifBlank { "Print Order" },
-                        subtitle = "#${o.pickupCode} · ${o.totalPages}p",
-                        amount = o.shopPayout,
-                        isInflow = true,
-                        paymentMethod = o.paymentMethod,
-                        timestampMillis = o.updatedAtMillis,
-                    ),
-                )
+    val buildCsv: () -> String = {
+        buildString {
+            appendLine("Type,Date,Description,CategoryOrMethod,Amount_ZMW")
+            state.orders.filter { it.status == OrderStatus.COMPLETED.key }.forEach { o ->
+                val d = dateFmt.format(Date(o.updatedAtMillis)).replace(",", " ")
+                appendLine("Order,\"$d\",\"#${o.pickupCode} ${o.fileName.replace("\"", "'")}\",${o.paymentMethod},${String.format(Locale.US, "%.2f", o.shopPayout)}")
             }
-            filteredSales.forEach { s ->
-                add(
-                    LedgerItem(
-                        id = "sale_${s.id}",
-                        title = s.description,
-                        subtitle = "Walk-in · ${s.pages}p",
-                        amount = s.amount,
-                        isInflow = true,
-                        paymentMethod = s.paymentMethod,
-                        timestampMillis = s.createdAtMillis,
-                        onDelete = { viewModel.deleteCashSale(s.id) },
-                    ),
-                )
+            state.cashSales.forEach { s ->
+                val d = dateFmt.format(Date(s.createdAtMillis)).replace(",", " ")
+                appendLine("CashSale,\"$d\",\"${s.description.replace("\"", "'")}\",${s.paymentMethod},${String.format(Locale.US, "%.2f", s.amount)}")
             }
-            filteredExpenses.forEach { e ->
-                add(
-                    LedgerItem(
-                        id = "exp_${e.id}",
-                        title = e.title,
-                        subtitle = e.category.replaceFirstChar { it.uppercase() },
-                        amount = e.amount,
-                        isInflow = false,
-                        paymentMethod = e.paymentMethod,
-                        timestampMillis = e.createdAtMillis,
-                        onDelete = { viewModel.deleteExpense(e.id) },
-                    ),
-                )
+            state.expenses.forEach { e ->
+                val d = dateFmt.format(Date(e.createdAtMillis)).replace(",", " ")
+                appendLine("Expense,\"$d\",\"${e.title.replace("\"", "'")}\",${e.category},-${String.format(Locale.US, "%.2f", e.amount)}")
             }
-        }.sortedByDescending { it.timestampMillis }
-    }
-
-    fun buildCsv(): String = buildString {
-        appendLine("Type,Title,Detail,Amount_ZMW,Payment,Timestamp")
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-        ledger.forEach { item ->
-            val type = if (item.isInflow) "IN" else "OUT"
-            appendLine("$type,\"${item.title.replace("\"", "\"\"")}\",\"${item.subtitle}\",${"%.2f".format(Locale.US, item.amount)},${item.paymentMethod},${fmt.format(Date(item.timestampMillis))}")
         }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 620.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize().widthIn(max = 640.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Segmented period control
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FinanceKpiCard("Money In", PricingEngine.formatKwacha(totalIncome), "Orders + Walk-ins", sc.online, Modifier.weight(1f))
+                    FinanceKpiCard("Money Out", PricingEngine.formatKwacha(totalExpenses), "${state.expenses.size} expense(s)", cs.error, Modifier.weight(1f))
+                }
+            }
             item {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = cs.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (netProfit >= 0) sc.onlineContainer else cs.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        FinancePeriod.entries.forEach { p ->
-                            val selected = p == period
-                            Surface(
-                                onClick = { period = p },
-                                shape = RoundedCornerShape(9.dp),
-                                color = if (selected) cs.surface else cs.surfaceVariant.copy(alpha = 0f),
-                                shadowElevation = if (selected) 1.dp else 0.dp,
-                                modifier = Modifier.weight(1f).testTag("finance_period_${p.name.lowercase()}"),
+                        Column {
+                            Text("Net ${if (netProfit >= 0) "Profit" else "Loss"}", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                PricingEngine.formatKwacha(netProfit),
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = if (netProfit >= 0) sc.onOnlineContainer else cs.onErrorContainer,
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(onClick = { showTrendDialog = true }, modifier = Modifier.testTag("finance_trend_button")) {
+                                Icon(Icons.Rounded.ShowChart, contentDescription = "Money flow trend chart")
+                            }
+                            IconButton(
+                                onClick = {
+                                    onExportCsv("printeasy_finance.csv", buildCsv())
+                                    onMessage("Prepared finance CSV export.")
+                                },
+                                modifier = Modifier.testTag("finance_export_csv_button"),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                ) {
-                                    Text(
-                                        text = p.label,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        ),
-                                        color = if (selected) cs.onSurface else cs.onSurfaceVariant,
-                                    )
-                                }
+                                Icon(Icons.Rounded.Download, contentDescription = "Export finance CSV")
                             }
                         }
                     }
                 }
             }
-
-            // Clean Minimalist Net Profit Hero
             item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surface,
-                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Net Profit",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cs.onSurfaceVariant,
-                            )
-                            Text(
-                                text = PricingEngine.formatKwacha(netProfit),
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = if (netProfit >= 0) cs.onSurface else cs.error,
-                            )
-                        }
-
-                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = sc.online, modifier = Modifier.size(14.dp))
-                                    Text("Revenue", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                }
-                                Text(
-                                    PricingEngine.formatKwacha(totalIn),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.SemiBold),
-                                    color = sc.online,
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = null, tint = cs.error, modifier = Modifier.size(14.dp))
-                                    Text("Expenses", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                }
-                                Text(
-                                    PricingEngine.formatKwacha(totalOut),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.SemiBold),
-                                    color = cs.error,
-                                )
-                            }
-                        }
-
-                        // Inline minimal payment breakdown
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text("Cash ${PricingEngine.formatKwacha(paymentBreakdown.first)}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            Text("MoMo ${PricingEngine.formatKwacha(paymentBreakdown.second)}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            if (paymentBreakdown.third > 0.0) {
-                                Text("Other ${PricingEngine.formatKwacha(paymentBreakdown.third)}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Compact Action Row (+ Sale, + Expense, CSV)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { showAddSale = true },
+                        onClick = { showAddSaleDialog = true },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(46.dp).testTag("add_sale_button"),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("add_cash_sale_button"),
                     ) {
                         Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Sale")
+                        Spacer(Modifier.width(6.dp))
+                        Text("Cash Sale")
                     }
                     OutlinedButton(
-                        onClick = { showAddExpense = true },
+                        onClick = { showAddExpenseDialog = true },
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(46.dp).testTag("add_expense_button"),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("add_expense_button"),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("Expense")
                     }
-                    Surface(
-                        onClick = {
-                            if (ledger.isEmpty()) {
-                                onMessage("Nothing to export yet.")
-                            } else {
-                                onExportCsv(buildCsv())
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, cs.outlineVariant),
-                        color = cs.surface,
-                        modifier = Modifier.size(46.dp).testTag("export_csv_button"),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.FileDownload, contentDescription = "Export CSV", tint = cs.onSurface)
-                        }
-                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = filterTab == "overview", onClick = { filterTab = "overview" }, label = { Text("Overview") })
+                    FilterChip(selected = filterTab == "sales", onClick = { filterTab = "sales" }, label = { Text("Sales (${state.cashSales.size})") })
+                    FilterChip(selected = filterTab == "expenses", onClick = { filterTab = "expenses" }, label = { Text("Expenses (${state.expenses.size})") })
                 }
             }
 
-            // Minimalist 7-Day Bar Chart
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surface,
-                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "Last 7 Days",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                        val maxVal = sevenDayBars.maxOfOrNull { maxOf(it.second, it.third) }?.coerceAtLeast(10.0) ?: 10.0
-                        val inColor = sc.online
-                        val outColor = cs.error.copy(alpha = 0.65f)
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(88.dp),
+            if (filterTab == "overview" || filterTab == "sales") {
+                item {
+                    Text("Recent Walk-In Sales", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                }
+                if (state.cashSales.isEmpty()) {
+                    item {
+                        Text("No walk-in cash sales recorded yet.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                } else {
+                    items(state.cashSales.sortedByDescending { it.createdAtMillis }, key = { "sale_${it.id}" }) { sale ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surface,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            val slotW = size.width / sevenDayBars.size
-                            val barW = (slotW * 0.2f).coerceAtLeast(6f)
-                            val gap = 4f
-                            val baseline = size.height
-                            sevenDayBars.forEachIndexed { idx, (_, dIn, dOut) ->
-                                val cx = idx * slotW + slotW / 2f
-                                val inH = ((dIn / maxVal).toFloat() * (baseline - 6f)).coerceAtLeast(if (dIn > 0) 4f else 2f)
-                                val outH = ((dOut / maxVal).toFloat() * (baseline - 6f)).coerceAtLeast(if (dOut > 0) 4f else 2f)
-                                drawRoundRect(
-                                    color = inColor,
-                                    topLeft = Offset(cx - barW - gap / 2f, baseline - inH),
-                                    size = Size(barW, inH),
-                                    cornerRadius = CornerRadius(4f, 4f),
-                                )
-                                drawRoundRect(
-                                    color = outColor,
-                                    topLeft = Offset(cx + gap / 2f, baseline - outH),
-                                    size = Size(barW, outH),
-                                    cornerRadius = CornerRadius(4f, 4f),
-                                )
-                            }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-                            sevenDayBars.forEach { (lbl, _, _) ->
-                                Text(lbl, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Hairline-divided Ledger
-            item {
-                Text(
-                    text = "Activity",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surface,
-                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (ledger.isEmpty()) {
-                        Text(
-                            text = "No transactions in this period yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(20.dp),
-                        )
-                    } else {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            val dateFmt = remember { SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()) }
-                            ledger.forEachIndexed { idx, item ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(if (item.isInflow) sc.onlineContainer else cs.errorContainer.copy(alpha = 0.7f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = if (item.isInflow) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
-                                            contentDescription = null,
-                                            tint = if (item.isInflow) sc.online else cs.error,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            color = cs.onSurface,
-                                        )
-                                        Text(
-                                            text = "${item.subtitle} · ${dateFmt.format(Date(item.timestampMillis))}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    }
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(sale.description, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        text = "${if (item.isInflow) "+" else "−"}${PricingEngine.formatKwacha(item.amount)}",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
-                                        color = if (item.isInflow) sc.online else cs.error,
+                                        "${sale.pages}p · ${sale.paymentMethod.replace('_', ' ').uppercase()} · ${dateFmt.format(Date(sale.createdAtMillis))}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
                                     )
-                                    if (item.onDelete != null) {
-                                        IconButton(onClick = item.onDelete) {
-                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
                                 }
-                                if (idx < ledger.lastIndex) {
-                                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.5f))
+                                Text(PricingEngine.formatKwacha(sale.amount), fontWeight = FontWeight.Bold, color = sc.online)
+                                IconButton(onClick = { viewModel.deleteCashSale(sale.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete sale", tint = cs.error)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (filterTab == "overview" || filterTab == "expenses") {
+                item {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = cs.outlineVariant.copy(alpha = 0.5f))
+                    Text("Recent Expenses", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                }
+                if (state.expenses.isEmpty()) {
+                    item {
+                        Text("No expenses recorded yet.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                } else {
+                    items(state.expenses.sortedByDescending { it.createdAtMillis }, key = { "exp_${it.id}" }) { exp ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surface,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(exp.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "${exp.category.uppercase()} · ${exp.paymentMethod.replace('_', ' ').uppercase()} · ${dateFmt.format(Date(exp.createdAtMillis))}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                Text("-${PricingEngine.formatKwacha(exp.amount)}", fontWeight = FontWeight.Bold, color = cs.error)
+                                IconButton(onClick = { viewModel.deleteExpense(exp.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete expense", tint = cs.error)
                                 }
                             }
                         }
@@ -509,184 +262,173 @@ fun FinanceScreen(
         }
     }
 
-    if (showAddSale) {
-        AddSaleDialog(
-            onDismiss = { showAddSale = false },
-            onSave = { desc, pages, amount, method ->
-                viewModel.addCashSale(desc, pages, amount, method)
-                showAddSale = false
-                onMessage("Sale recorded.")
-            },
-        )
+    if (showTrendDialog) {
+        CashFlowTrendDialog(state = state, onDismiss = { showTrendDialog = false })
     }
-    if (showAddExpense) {
-        AddExpenseDialog(
-            onDismiss = { showAddExpense = false },
-            onSave = { title, cat, amount, method, note ->
-                viewModel.addExpense(title, cat, amount, method, note)
-                showAddExpense = false
-                onMessage("Expense recorded.")
-            },
-        )
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddSaleDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, Int, Double, String) -> Unit,
-) {
-    var desc by remember { mutableStateOf("") }
-    var pages by remember { mutableStateOf("1") }
-    var amount by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf("cash") }
-    val amt = amount.toDoubleOrNull() ?: 0.0
-    val sc = LocalStatusColors.current
-
-    PrintEasyModalSheet(
-        title = "Record Walk-In Sale",
-        subtitle = "Log quick cash or mobile money counter jobs.",
-        icon = Icons.Rounded.ArrowDownward,
-        accentColor = sc.online,
-        onDismiss = onDismiss,
-        footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp),
-                ) { Text("Cancel") }
-                Button(
-                    enabled = amt > 0.0,
-                    onClick = {
-                        onSave(desc.ifBlank { "Walk-in print job" }, pages.toIntOrNull()?.coerceAtLeast(1) ?: 1, amt, method)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.5f).height(50.dp),
-                ) { Text("Save Sale") }
-            }
-        },
-    ) {
-        ModalSectionCard(title = "Sale Details") {
-            OutlinedTextField(
-                value = desc,
-                onValueChange = { desc = it },
-                label = { Text("Description") },
-                placeholder = { Text("e.g. Photocopy & binding") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = pages,
-                    onValueChange = { pages = it.filter(Char::isDigit) },
-                    label = { Text("Pages") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.weight(0.9f),
-                )
-                OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = it.filter { c -> c.isDigit() || c == '.' } },
-                    label = { Text("Amount (K)") },
-                    prefix = { Text("K") },
-                    textStyle = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.weight(1.1f),
-                )
-            }
-        }
-        ModalSectionCard(title = "Payment Method") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = method == "cash", onClick = { method = "cash" }, label = { Text("Cash") })
-                FilterChip(selected = method == "airtel_money", onClick = { method = "airtel_money" }, label = { Text("Airtel") })
-                FilterChip(selected = method == "mtn_momo", onClick = { method = "mtn_momo" }, label = { Text("MTN") })
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddExpenseDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, String, Double, String, String) -> Unit,
-) {
-    var title by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("paper") }
-    var amount by remember { mutableStateOf("") }
-    var method by remember { mutableStateOf("cash") }
-    var note by remember { mutableStateOf("") }
-    val cats = listOf("paper", "ink", "electricity", "rent", "delivery", "maintenance", "other")
-    val amt = amount.toDoubleOrNull() ?: 0.0
-
-    PrintEasyModalSheet(
-        title = "Record Expense",
-        subtitle = "Track supplies, power, rent, and maintenance costs.",
-        icon = Icons.Rounded.ReceiptLong,
-        accentColor = MaterialTheme.colorScheme.error,
-        onDismiss = onDismiss,
-        footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(50.dp),
-                ) { Text("Cancel") }
-                Button(
-                    enabled = title.isNotBlank() && amt > 0.0,
-                    onClick = {
-                        onSave(title, category, amt, method, note)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.5f).height(50.dp),
-                ) { Text("Save Expense") }
-            }
-        },
-    ) {
-        ModalSectionCard(title = "Expense Details") {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Item / Expense") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = amount,
-                onValueChange = { amount = it.filter { c -> c.isDigit() || c == '.' } },
-                label = { Text("Amount (K)") },
-                prefix = { Text("K") },
-                textStyle = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("Note (optional)") },
-                maxLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        ModalSectionCard(title = "Category & Payment") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                cats.forEach { c ->
-                    FilterChip(
-                        selected = category == c,
-                        onClick = { category = c },
-                        label = { Text(c.replaceFirstChar { it.uppercase() }) },
-                    )
+    if (showAddSaleDialog) {
+        var desc by remember { mutableStateOf("") }
+        var pagesText by remember { mutableStateOf("1") }
+        var amountText by remember { mutableStateOf("") }
+        var method by remember { mutableStateOf("cash") }
+        AlertDialog(
+            onDismissRequest = { showAddSaleDialog = false },
+            title = { Text("Record Walk-In Sale") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(desc, { desc = it }, label = { Text("Description") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(pagesText, { pagesText = it.filter(Char::isDigit) }, label = { Text("Pages") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(amountText, { amountText = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Amount (K)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("cash" to "Cash", "mtn_momo" to "MTN", "airtel_money" to "Airtel").forEach { (k, l) ->
+                            FilterChip(selected = method == k, onClick = { method = k }, label = { Text(l) })
+                        }
+                    }
                 }
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = method == "cash", onClick = { method = "cash" }, label = { Text("Cash") })
-                FilterChip(selected = method == "airtel_money", onClick = { method = "airtel_money" }, label = { Text("Airtel") })
-                FilterChip(selected = method == "mtn_momo", onClick = { method = "mtn_momo" }, label = { Text("MTN") })
-            }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = amountText.toDoubleOrNull() ?: 0.0
+                    if (amt <= 0.0) { onMessage("Enter a valid amount."); return@Button }
+                    viewModel.addCashSale(desc.ifBlank { "Walk-in print" }, pagesText.toIntOrNull()?.coerceAtLeast(1) ?: 1, amt, method)
+                    showAddSaleDialog = false
+                    onMessage("Sale saved.")
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAddSaleDialog = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showAddExpenseDialog) {
+        var title by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("paper") }
+        var amountText by remember { mutableStateOf("") }
+        var method by remember { mutableStateOf("cash") }
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddExpenseDialog = false },
+            title = { Text("Record Expense") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(title, { title = it }, label = { Text("Expense title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(amountText, { amountText = it.filter { c -> c.isDigit() || c == '.' } }, label = { Text("Amount (K)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("paper", "toner", "electricity", "other").forEach { cat ->
+                            FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat.replaceFirstChar { it.uppercase() }) })
+                        }
+                    }
+                    OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val amt = amountText.toDoubleOrNull() ?: 0.0
+                    if (title.isBlank() || amt <= 0.0) { onMessage("Enter title and valid amount."); return@Button }
+                    viewModel.addExpense(title.trim(), category, amt, method, note.trim())
+                    showAddExpenseDialog = false
+                    onMessage("Expense saved.")
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAddExpenseDialog = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun FinanceKpiCard(title: String, value: String, subtitle: String, accent: Color, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = accent)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun CashFlowTrendDialog(
+    state: ShopOwnerState,
+    onDismiss: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val sc = LocalStatusColors.current
+    var rangeDays by remember { mutableStateOf(14) }
+    val series = remember(state.orders, state.cashSales, state.expenses, rangeDays) {
+        val cal = Calendar.getInstance()
+        val fmt = SimpleDateFormat("d/M", Locale.US)
+        (rangeDays - 1 downTo 0).map { ago ->
+            val start = (cal.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                add(Calendar.DAY_OF_YEAR, -ago)
+            }.timeInMillis
+            val end = start + 86_400_000L
+            val rev = state.orders.filter { it.status == OrderStatus.COMPLETED.key && it.updatedAtMillis in start until end }.sumOf { it.shopPayout } +
+                state.cashSales.filter { it.createdAtMillis in start until end }.sumOf { it.amount }
+            val exp = state.expenses.filter { it.createdAtMillis in start until end }.sumOf { it.amount }
+            Triple(fmt.format(Date(start)), rev, exp)
+        }
+    }
+    val totalRev = series.sumOf { it.second }
+    val totalExp = series.sumOf { it.third }
+    val net = totalRev - totalExp
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Money Flow Over Time") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(7 to "7D", 14 to "14D", 30 to "30D", 90 to "90D").forEach { (days, lbl) ->
+                        FilterChip(selected = rangeDays == days, onClick = { rangeDays = days }, label = { Text(lbl) })
+                    }
+                }
+                val maxVal = series.maxOfOrNull { maxOf(it.second, it.third) }?.coerceAtLeast(10.0) ?: 10.0
+                val revColor = sc.online
+                val expColor = cs.error
+                Canvas(
+                    modifier = Modifier.fillMaxWidth().height(160.dp),
+                ) {
+                    val stepX = if (series.size <= 1) size.width else size.width / (series.size - 1).toFloat()
+                    val baseline = size.height - 8f
+                    val revPath = Path()
+                    val expPath = Path()
+                    series.forEachIndexed { idx, (_, r, e) ->
+                        val x = idx * stepX
+                        val rY = baseline - ((r / maxVal).toFloat() * (baseline - 12f))
+                        val eY = baseline - ((e / maxVal).toFloat() * (baseline - 12f))
+                        if (idx == 0) { revPath.moveTo(x, rY); expPath.moveTo(x, eY) }
+                        else { revPath.lineTo(x, rY); expPath.lineTo(x, eY) }
+                    }
+                    drawLine(color = Color.Gray.copy(alpha = 0.25f), start = Offset(0f, baseline), end = Offset(size.width, baseline), strokeWidth = 2f)
+                    drawPath(path = revPath, color = revColor, style = Stroke(width = 5f, cap = StrokeCap.Round))
+                    drawPath(path = expPath, color = expColor, style = Stroke(width = 4f, cap = StrokeCap.Round))
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(series.firstOrNull()?.first.orEmpty(), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    Text(series.lastOrNull()?.first.orEmpty(), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Revenue: ${PricingEngine.formatKwacha(totalRev)}", style = MaterialTheme.typography.labelSmall, color = revColor, fontWeight = FontWeight.Bold)
+                    Text("Expenses: ${PricingEngine.formatKwacha(totalExp)}", style = MaterialTheme.typography.labelSmall, color = expColor, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    "Net ${if (net >= 0) "Profit" else "Loss"}: ${PricingEngine.formatKwacha(net)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (net >= 0) revColor else expColor,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }

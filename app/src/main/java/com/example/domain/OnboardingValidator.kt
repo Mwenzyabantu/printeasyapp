@@ -201,10 +201,10 @@ object OnboardingValidator {
         capabilities: List<CapabilitySetting>,
     ): LocalStageReport {
         val hard = mutableListOf<String>()
-        val invalidCap = capabilities.firstOrNull { it.enabled && !it.askForQuote && it.price <= 0.0 }
+        val invalidCap = capabilities.firstOrNull { it.enabled && !it.askForQuote && !it.isFree && it.price <= 0.0 }
         if (invalidCap != null) {
             val lbl = CapabilityCatalog.defForKey(invalidCap.key)?.label ?: invalidCap.key
-            hard += "Set a price above K0 for $lbl or switch it to Quote."
+            hard += "Set a price above K0 for $lbl, or switch it to Free or Quote."
         }
         return LocalStageReport(hardErrors = hard)
     }

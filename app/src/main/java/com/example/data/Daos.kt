@@ -90,6 +90,12 @@ interface OrderDao {
     @Query("UPDATE print_orders SET commissionSettled = 1, updatedAtMillis = :updatedAt WHERE shopId = :shopId AND status = 'completed'")
     suspend fun settleShopOrders(shopId: String, updatedAt: Long = System.currentTimeMillis())
 
+    @Query("UPDATE print_orders SET paymentProofRef = :ref, paymentProofStatus = :status, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun updatePaymentProof(id: String, ref: String, status: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE print_orders SET reprintCount = reprintCount + 1, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun incrementReprintCount(id: String, updatedAt: Long = System.currentTimeMillis())
+
     @Query("DELETE FROM print_orders WHERE id = :id")
     suspend fun deleteOrder(id: String)
 
@@ -132,12 +138,26 @@ interface MessageDao {
     @Query("SELECT * FROM order_messages WHERE orderId = :orderId ORDER BY createdAtMillis ASC")
     fun observeMessagesForOrder(orderId: String): Flow<List<OrderMessageEntity>>
 
+    @Query("SELECT * FROM order_messages WHERE orderId = :orderId ORDER BY createdAtMillis ASC")
+    suspend fun getMessagesForOrder(orderId: String): List<OrderMessageEntity>
+
+    @Query("SELECT orderId, COUNT(*) as cnt FROM order_messages GROUP BY orderId")
+    suspend fun getMessageCounts(): List<OrderMessageCountRow>
+
+    @Query("SELECT orderId, COUNT(*) as cnt FROM order_messages GROUP BY orderId")
+    fun observeMessageCounts(): Flow<List<OrderMessageCountRow>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(msg: OrderMessageEntity)
 
     @Query("DELETE FROM order_messages")
     suspend fun clearAll()
 }
+
+data class OrderMessageCountRow(
+    val orderId: String,
+    val cnt: Int,
+)
 
 @Dao
 interface ReviewDao {
@@ -176,4 +196,46 @@ interface LedgerDao {
 
     @Query("DELETE FROM commission_ledger")
     suspend fun clearAll()
+}
+
+@Dao
+interface SupplyDao {
+    @Query("SELECT * FROM supply_items ORDER BY (quantity <= lowThreshold) DESC, name ASC")
+    fun observeAll(): Flow<List<SupplyItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: SupplyItemEntity): Long
+
+    @Query("UPDATE supply_items SET quantity = :quantity, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun updateQuantity(id: Long, quantity: Double, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM supply_items WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface B2bWalletDao {
+    @Query("SELECT * FROM b2b_wallets ORDER BY orgName ASC")
+    fun observeAll(): Flow<List<B2bWalletEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(wallet: B2bWalletEntity): Long
+
+    @Query("UPDATE b2b_wallets SET balanceZmw = :balanceZmw, pageCredits = :pageCredits, updatedAtMillis = :updatedAt WHERE id = :id")
+    suspend fun updateBalance(id: Long, balanceZmw: Double, pageCredits: Int, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM b2b_wallets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface PrintPresetDao {
+    @Query("SELECT * FROM print_presets ORDER BY updatedAtMillis DESC")
+    fun observeAll(): Flow<List<PrintPresetEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(preset: PrintPresetEntity): Long
+
+    @Query("DELETE FROM print_presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

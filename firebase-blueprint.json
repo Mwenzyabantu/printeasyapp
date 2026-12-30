@@ -11,128 +11,110 @@
         "location": { "type": "string", "maxLength": 240 },
         "shopCode": { "type": "string", "maxLength": 20 },
         "status": { "type": "string", "enum": ["active", "paused", "closed"] },
-        "email": { "type": "string", "maxLength": 160 },
-        "phone": { "type": "string", "maxLength": 40 },
-        "whatsapp": { "type": "string", "maxLength": 40 },
-        "mtnNumber": { "type": "string", "maxLength": 40 },
-        "airtelNumber": { "type": "string", "maxLength": 40 },
-        "zamtelNumber": { "type": "string", "maxLength": 40 },
-        "acceptsCash": { "type": "boolean" },
-        "acceptsMtn": { "type": "boolean" },
-        "acceptsAirtel": { "type": "boolean" },
-        "acceptsZamtel": { "type": "boolean" },
-        "openingHours": { "type": "string", "maxLength": 240 },
-        "operatingHoursJson": { "type": "string", "maxLength": 4000 },
-        "capabilitiesJson": { "type": "string", "maxLength": 6000 },
-        "customCapabilitiesJson": { "type": "string", "maxLength": 8000 },
-        "latitude": { "type": "number" },
-        "longitude": { "type": "number" },
-        "onboardingCompleted": { "type": "boolean" },
-        "priceBw": { "type": "number" },
-        "priceColor": { "type": "number" },
-        "staplePrice": { "type": "number" },
-        "bindingPrice": { "type": "number" },
-        "laminationPrice": { "type": "number" },
-        "holePunchPrice": { "type": "number" },
-        "deliveryAvailable": { "type": "boolean" },
-        "deliveryFlatRateEnabled": { "type": "boolean" },
-        "deliveryFlatFee": { "type": "number" },
-        "deliveryBaseFee": { "type": "number" },
-        "deliveryBaseKm": { "type": "number" },
-        "deliveryExtraPerKm": { "type": "number" },
-        "deliveryFreeAbove": { "type": "number" },
-        "rushStandard": { "type": "number" },
-        "rushExpress": { "type": "number" },
-        "rushUrgent": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "shopCode", "status", "createdAt", "updatedAt"]
     },
-    "PrintOrder": {
-      "title": "PrintOrder",
-      "description": "Metadata for a print job in the shop owner's queue.",
-      "type": "object",
-      "properties": {
-        "shopId": { "type": "string", "maxLength": 128 },
-        "customerName": { "type": "string", "maxLength": 120 },
-        "source": { "type": "string", "enum": ["lan", "online", "manual"] },
-        "status": {
-          "type": "string",
-          "enum": ["requested", "quoted", "printing", "ready_for_pickup", "out_for_delivery", "completed", "disputed", "cancelled"]
-        },
-        "fileName": { "type": "string", "maxLength": 240 },
-        "totalPages": { "type": "integer" },
-        "colorPages": { "type": "integer" },
-        "bwPages": { "type": "integer" },
-        "copies": { "type": "integer" },
-        "finishingSummary": { "type": "string", "maxLength": 240 },
-        "deliveryMethod": { "type": "string", "enum": ["in_shop", "pickup", "delivery"] },
-        "deliveryAddress": { "type": "string", "maxLength": 240 },
-        "total": { "type": "number" },
-        "shopPayout": { "type": "number" },
-        "pickupCode": { "type": "string", "maxLength": 16 },
-        "folderTag": { "type": "string", "maxLength": 40 },
-        "paymentMethod": { "type": "string", "maxLength": 40 },
-        "paymentStatus": { "type": "string", "enum": ["unpaid", "paid", "escrow"] },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["shopId", "customerName", "source", "status", "pickupCode", "total", "createdAt", "updatedAt"]
-    },
-    "ShopExpense": {
-      "title": "ShopExpense",
-      "description": "Recorded shop business expense entry.",
+    "SupplyItem": {
+      "title": "SupplyItem",
+      "description": "Owner-private print shop consumable inventory item (paper reams, toner, spirals, laminating pouches).",
       "type": "object",
       "properties": {
         "localId": { "type": "integer" },
-        "title": { "type": "string", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
         "category": { "type": "string", "maxLength": 40 },
-        "amount": { "type": "number" },
-        "paymentMethod": { "type": "string", "maxLength": 40 },
-        "note": { "type": "string", "maxLength": 400 },
-        "recordedAtMillis": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 30 },
+        "lowThreshold": { "type": "number" },
+        "unitCostZmw": { "type": "number" }
       },
-      "required": ["localId", "title", "category", "amount", "paymentMethod", "createdAt", "updatedAt"]
+      "required": ["localId", "name", "category", "quantity", "unit", "lowThreshold"]
     },
-    "CashSale": {
-      "title": "CashSale",
-      "description": "Walk-in cash or mobile money sale entry.",
+    "B2bWallet": {
+      "title": "B2bWallet",
+      "description": "Owner-private prepaid institutional or campus print wallet balance.",
       "type": "object",
       "properties": {
         "localId": { "type": "integer" },
-        "description": { "type": "string", "maxLength": 200 },
-        "pages": { "type": "integer" },
-        "amount": { "type": "number" },
-        "paymentMethod": { "type": "string", "maxLength": 40 },
-        "recordedAtMillis": { "type": "integer" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "updatedAt": { "type": "string", "format": "date-time" }
+        "orgName": { "type": "string", "maxLength": 140 },
+        "contactName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "balanceZmw": { "type": "number" },
+        "pageCredits": { "type": "integer" }
       },
-      "required": ["localId", "description", "pages", "amount", "paymentMethod", "createdAt", "updatedAt"]
+      "required": ["localId", "orgName", "balanceZmw", "pageCredits"]
+    },
+    "PrintPreset": {
+      "title": "PrintPreset",
+      "description": "Saved customer print configuration preset for one-tap reordering.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "maxLength": 100 },
+        "bwPages": { "type": "integer" },
+        "colorPages": { "type": "integer" },
+        "copies": { "type": "integer" }
+      },
+      "required": ["label", "bwPages", "colorPages", "copies"]
+    },
+    "SubscriptionRequest": {
+      "title": "SubscriptionRequest",
+      "description": "Shop monthly subscription payment proof awaiting founder verification.",
+      "type": "object",
+      "properties": {
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "planKey": { "type": "string", "enum": ["starter", "growth", "pro"] },
+        "amountZmw": { "type": "number" },
+        "paymentNetwork": { "type": "string", "enum": ["mtn_momo", "airtel_money", "zamtel_money", "bank_transfer"] },
+        "transactionRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] }
+      },
+      "required": ["shopId", "shopName", "ownerUid", "planKey", "amountZmw", "paymentNetwork", "transactionRef", "status"]
+    },
+    "Dispute": {
+      "title": "Dispute",
+      "description": "Escalated print order dispute reviewed by the founder.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string" },
+        "shopId": { "type": "string" },
+        "shopName": { "type": "string" },
+        "raisedByUid": { "type": "string" },
+        "raisedByRole": { "type": "string", "enum": ["customer", "shop"] },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved", "refunded"] }
+      },
+      "required": ["orderId", "shopId", "shopName", "raisedByUid", "raisedByRole", "reason", "status"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Platform broadcast banner authored by the founder.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "audience": { "type": "string", "enum": ["all", "shops", "customers"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "promo"] },
+        "active": { "type": "boolean" }
+      },
+      "required": ["title", "body", "audience", "severity", "active"]
     }
   },
   "auth": {
     "providers": ["google.com"]
   },
   "firestore": {
-    "/users/{userId}/shops/{shopId}": {
-      "schema": { "$ref": "#/entities/ShopProfile" },
-      "description": "Private shop owner profile synced from the device."
-    },
-    "/users/{userId}/orders/{orderId}": {
-      "schema": { "$ref": "#/entities/PrintOrder" },
-      "description": "Synced print order metadata belonging to the shop owner."
-    },
-    "/users/{userId}/expenses/{expenseId}": {
-      "schema": { "$ref": "#/entities/ShopExpense" },
-      "description": "Synced shop expense entries belonging to the shop owner."
-    },
-    "/users/{userId}/cashSales/{saleId}": {
-      "schema": { "$ref": "#/entities/CashSale" },
-      "description": "Synced walk-in sale entries belonging to the shop owner."
-    }
+    "/public_shops/{shopId}": { "description": "Guest-readable public shop directory with founder-protected verification, moderation, and subscription fields." },
+    "/public_shops/{shopId}/reviews/{reviewerUid}": { "description": "Guest-readable shop reviews; authenticated write by owner of review." },
+    "/public_shops/{shopId}/remote_orders/{orderId}": { "description": "Order records visible only to customer, shop owner, and founder." },
+    "/platform_config/{configId}": { "description": "Guest-readable global subscription tiers and retention defaults; founder write only." },
+    "/subscription_requests/{requestId}": { "description": "Monthly shop subscription payment proofs; owner creates pending, founder approves/rejects." },
+    "/disputes/{disputeId}": { "description": "Escalated order disputes; customer or shop creates open, founder resolves." },
+    "/announcements/{announcementId}": { "description": "Publicly readable platform broadcasts; founder write only." },
+    "/users/{userId}/supplies/{supplyId}": { "description": "Private shop consumable inventory." },
+    "/users/{userId}/b2bWallets/{walletId}": { "description": "Private institutional prepaid print wallets." },
+    "/users/{userId}/presets/{presetId}": { "description": "Private customer print presets." }
   }
 }

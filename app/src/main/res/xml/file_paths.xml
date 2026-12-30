@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_reports" path="reports/" />
+    <files-path name="lan_uploads" path="lan_uploads/" />
+    <files-path name="print_jobs" path="print_jobs/" />
+</paths>

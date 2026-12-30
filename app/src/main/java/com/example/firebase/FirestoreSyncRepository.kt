@@ -7,6 +7,7 @@ import com.example.R
 import com.example.data.CashSaleEntity
 import com.example.data.ExpenseEntity
 import com.example.data.OrderEntity
+import com.example.data.OrderMessageEntity
 import com.example.data.ShopEntity
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -14,6 +15,7 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
@@ -100,8 +102,44 @@ data class PublicShopDirectoryItem(
     val bindingPrice: Double = 15.0,
     val laminationPrice: Double = 10.0,
     val holePunchPrice: Double = 1.0,
+    val isVerified: Boolean = false,
+    val planKey: String = "trial",
+    val subscriptionStatus: String = "trial",
+    val subscriptionExpiresAtMillis: Long = 0L,
+    val moderationStatus: String = "active",
 ) {
-    fun onlineUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/shop/$shopCode"
+    fun onlineUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+
+    /**
+     * Returns days remaining until subscription/trial ends (0 = due today, negative = overdue).
+     * Returns null when no expiration timestamp is set.
+     */
+    fun daysUntilExpiry(nowMillis: Long = System.currentTimeMillis()): Int? {
+        if (subscriptionExpiresAtMillis <= 0L) return null
+        val diff = subscriptionExpiresAtMillis - nowMillis
+        return if (diff >= 0L) {
+            (diff / 86_400_000L).toInt()
+        } else {
+            -(((-diff) + 86_399_999L) / 86_400_000L).toInt()
+        }
+    }
+
+    /**
+     * Strict customer visibility rule:
+     * Only verified, non-suspended shops with an active/trial subscription still within
+     * their expiry day appear to customers. Hidden the day after expiry.
+     */
+    fun isVisibleToCustomers(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!isVerified) return false
+        if (moderationStatus == "suspended") return false
+        if (subscriptionStatus == "expired") return false
+        if (subscriptionExpiresAtMillis > 0L) {
+            // Generous grace: visible through the entire end day, hidden the next day
+            val endOfDayMs = subscriptionExpiresAtMillis + 86_399_999L
+            if (nowMillis > endOfDayMs) return false
+        }
+        return true
+    }
 
     companion object {
         fun fromEntity(shop: ShopEntity, ownerUid: String = "local", lanServerUrl: String = ""): PublicShopDirectoryItem =
@@ -136,6 +174,11 @@ data class PublicShopDirectoryItem(
                 bindingPrice = shop.bindingPrice,
                 laminationPrice = shop.laminationPrice,
                 holePunchPrice = shop.holePunchPrice,
+                isVerified = shop.isVerified,
+                planKey = shop.planKey,
+                subscriptionStatus = shop.subscriptionStatus,
+                subscriptionExpiresAtMillis = shop.subscriptionExpiresAtMillis,
+                moderationStatus = shop.moderationStatus,
             )
     }
 }
@@ -256,8 +299,18 @@ class FirestoreSyncRepository(
         }
     }
 
+    fun publicShopIdForOwner(shopId: String): String? {
+        val uid = currentUid() ?: return null
+        return buildPublicShopId(uid, shopId)
+    }
+
+    private fun buildPublicShopId(uid: String, rawShopId: String): String {
+        val safeShopId = rawShopId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "shop_owner_primary" }
+        return "${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_${safeShopId.take(64)}"
+    }
+
     private suspend fun publishPublicShop(uid: String, safeShopId: String, shop: ShopEntity) {
-        val publicId = "${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_${safeShopId.take(64)}"
+        val publicId = buildPublicShopId(uid, safeShopId)
         val pubRef = db.collection("public_shops").document(publicId)
         val path = "public_shops/$publicId"
         try {
@@ -306,8 +359,7 @@ class FirestoreSyncRepository(
 
     suspend fun updatePublicShopLanUrl(shopId: String, lanUrl: String) {
         val uid = currentUid() ?: return
-        val safeShopId = shopId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "shop_owner_primary" }
-        val publicId = "${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_${safeShopId.take(64)}"
+        val publicId = buildPublicShopId(uid, shopId)
         val pubRef = db.collection("public_shops").document(publicId)
         try {
             val snap = pubRef.get().await()
@@ -630,14 +682,23 @@ class FirestoreSyncRepository(
     }
 
     suspend fun updateRemoteOrderStatus(
-        shopId: String,
+        hostShopLocalId: String,
         orderId: String,
         status: String? = null,
         folderTag: String? = null,
+        paymentStatus: String? = null,
+        paymentMethod: String? = null,
+        total: Double? = null,
     ): Result<Unit> {
+        val uid = currentUid() ?: return Result.success(Unit)
+        val publicShopId = if (hostShopLocalId.startsWith("${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_")) {
+            hostShopLocalId
+        } else {
+            buildPublicShopId(uid, hostShopLocalId)
+        }
         val safeOrderId = orderId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
         val ref = db.collection("public_shops")
-            .document(shopId)
+            .document(publicShopId)
             .collection("remote_orders")
             .document(safeOrderId)
         return try {
@@ -646,31 +707,221 @@ class FirestoreSyncRepository(
             val updates = hashMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
             if (status != null) updates["status"] = status
             if (folderTag != null) updates["folderTag"] = folderTag.take(40)
+            if (paymentStatus != null && paymentStatus in listOf("unpaid", "paid", "escrow")) {
+                updates["paymentStatus"] = paymentStatus
+            }
+            if (paymentMethod != null) updates["paymentMethod"] = paymentMethod.take(40)
+            if (total != null && total >= 0.0) updates["total"] = total.coerceAtMost(1000000.0)
             ref.update(updates).await()
             Result.success(Unit)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            handleFirestoreError(e, "update", "public_shops/$shopId/remote_orders/$safeOrderId")
+            handleFirestoreError(e, "update", "public_shops/$publicShopId/remote_orders/$safeOrderId")
             Result.failure(e)
         }
     }
 
+    suspend fun findCustomerRemoteOrderByCode(
+        shopIds: List<String>,
+        pickupCode: String,
+    ): OrderEntity? {
+        val uid = currentUid() ?: return null
+        val targetCode = pickupCode.trim()
+        if (targetCode.isBlank()) return null
+        for (rawShopId in shopIds.distinct().take(25)) {
+            if (rawShopId.isBlank()) continue
+            try {
+                val snap = db.collection("public_shops")
+                    .document(rawShopId)
+                    .collection("remote_orders")
+                    .whereEqualTo("customerUid", uid)
+                    .whereEqualTo("pickupCode", targetCode)
+                    .limit(1)
+                    .get()
+                    .await()
+                val doc = snap.documents.firstOrNull() ?: continue
+                parseRemoteOrderDoc(rawShopId, doc)?.let { return it }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                handleFirestoreError(e, "list", "public_shops/$rawShopId/remote_orders")
+            }
+        }
+        return null
+    }
+
     fun listenRemoteOrders(
-        shopId: String,
+        hostShopLocalId: String,
         onOrders: (List<OrderEntity>) -> Unit,
     ): com.google.firebase.firestore.ListenerRegistration? {
-        if (currentUid() == null || shopId.isBlank()) return null
+        val uid = currentUid() ?: return null
+        if (hostShopLocalId.isBlank()) return null
+        val publicShopId = if (hostShopLocalId.startsWith("${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_")) {
+            hostShopLocalId
+        } else {
+            buildPublicShopId(uid, hostShopLocalId)
+        }
         return db.collection("public_shops")
-            .document(shopId)
+            .document(publicShopId)
             .collection("remote_orders")
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) {
-                    if (err != null) handleFirestoreError(err, "list", "public_shops/$shopId/remote_orders")
+                    if (err != null) handleFirestoreError(err, "list", "public_shops/$publicShopId/remote_orders")
+                    return@addSnapshotListener
+                }
+                val parsed = snap.documents.mapNotNull { d -> parseRemoteOrderDoc(publicShopId, d) }
+                onOrders(parsed)
+            }
+    }
+
+    private fun resolvePublicShopId(rawOrLocalShopId: String): String {
+        val uid = currentUid().orEmpty()
+        val safeUidPrefix = "${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}_"
+        return if (uid.isNotBlank() && !rawOrLocalShopId.startsWith(safeUidPrefix) && !rawOrLocalShopId.contains("_shop_")) {
+            buildPublicShopId(uid, rawOrLocalShopId)
+        } else {
+            rawOrLocalShopId
+        }
+    }
+
+    suspend fun fetchAllCustomerRemoteOrders(shopIds: List<String>): List<OrderEntity> {
+        val uid = currentUid() ?: return emptyList()
+        val results = mutableListOf<OrderEntity>()
+        for (rawShopId in shopIds.distinct().take(25)) {
+            if (rawShopId.isBlank()) continue
+            try {
+                val snap = db.collection("public_shops")
+                    .document(rawShopId)
+                    .collection("remote_orders")
+                    .whereEqualTo("customerUid", uid)
+                    .limit(50)
+                    .get()
+                    .await()
+                snap.documents.mapNotNullTo(results) { d -> parseRemoteOrderDoc(rawShopId, d) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                handleFirestoreError(e, "list", "public_shops/$rawShopId/remote_orders")
+            }
+        }
+        return results.sortedByDescending { it.createdAtMillis }
+    }
+
+    suspend fun cancelCustomerRemoteOrder(
+        shopPublicId: String,
+        orderId: String,
+    ): Result<Unit> {
+        if (currentUid() == null) return Result.failure(IllegalStateException("Not signed in."))
+        val safeOrderId = orderId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        val path = "public_shops/$shopPublicId/remote_orders/$safeOrderId"
+        return try {
+            db.collection("public_shops")
+                .document(shopPublicId)
+                .collection("remote_orders")
+                .document(safeOrderId)
+                .update(
+                    mapOf(
+                        "status" to "cancelled",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+                .await()
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            handleFirestoreError(e, "update", path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendOrderMessage(
+        shopIdOrLocalId: String,
+        orderId: String,
+        senderRole: String,
+        senderName: String,
+        message: String,
+        source: String = "android",
+    ): Result<Unit> {
+        val uid = currentUid() ?: return Result.failure(IllegalStateException("Not signed in."))
+        val cleanMsg = message.trim().take(1000)
+        if (cleanMsg.isEmpty()) return Result.success(Unit)
+        val publicShopId = if (senderRole == "shop") resolvePublicShopId(shopIdOrLocalId) else shopIdOrLocalId
+        val safeOrderId = orderId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        val safeRole = if (senderRole == "shop") "shop" else "customer"
+        val safeSource = if (source in listOf("android", "web", "lan")) source else "android"
+        val msgId = "msg_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+        val path = "public_shops/$publicShopId/remote_orders/$safeOrderId/messages/$msgId"
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "senderUid" to uid,
+                "senderRole" to safeRole,
+                "senderName" to senderName.trim().ifBlank { if (safeRole == "shop") "Print Shop" else "Customer" }.take(100),
+                "message" to cleanMsg,
+                "source" to safeSource,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("public_shops")
+                .document(publicShopId)
+                .collection("remote_orders")
+                .document(safeOrderId)
+                .collection("messages")
+                .document(msgId)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            handleFirestoreError(e, "create", path)
+            Result.failure(e)
+        }
+    }
+
+    fun listenOrderMessages(
+        shopIdOrLocalId: String,
+        orderId: String,
+        isOwnerRole: Boolean,
+        onMessages: (List<OrderMessageEntity>) -> Unit,
+    ): com.google.firebase.firestore.ListenerRegistration? {
+        if (currentUid() == null || shopIdOrLocalId.isBlank() || orderId.isBlank()) return null
+        val publicShopId = if (isOwnerRole) resolvePublicShopId(shopIdOrLocalId) else shopIdOrLocalId
+        val safeOrderId = orderId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+        return db.collection("public_shops")
+            .document(publicShopId)
+            .collection("remote_orders")
+            .document(safeOrderId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(200)
+            .addSnapshotListener { snap, err ->
+                if (err != null || snap == null) {
+                    if (err != null) {
+                        handleFirestoreError(err, "list", "public_shops/$publicShopId/remote_orders/$safeOrderId/messages")
+                    }
                     return@addSnapshotListener
                 }
                 val parsed = snap.documents.mapNotNull { d ->
-                    runCatching {
+                    val text = d.getString("message")?.trim().orEmpty()
+                    if (text.isEmpty()) return@mapNotNull null
+                    val ts = d.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                    OrderMessageEntity(
+                        orderId = safeOrderId,
+                        senderRole = if (d.getString("senderRole") == "shop") "shop" else "customer",
+                        senderName = d.getString("senderName").orEmpty().ifBlank { "User" },
+                        message = text,
+                        createdAtMillis = ts,
+                    )
+                }
+                onMessages(parsed)
+            }
+    }
+
+    private fun parseRemoteOrderDoc(
+        shopId: String,
+        d: com.google.firebase.firestore.DocumentSnapshot,
+    ): OrderEntity? = runCatching {
                         val bw = (d.getLong("bwPages") ?: 0L).toInt()
                         val color = (d.getLong("colorPages") ?: 0L).toInt()
                         val copies = (d.getLong("copies") ?: 1L).toInt().coerceAtLeast(1)
@@ -714,10 +965,6 @@ class FirestoreSyncRepository(
                             updatedAtMillis = System.currentTimeMillis(),
                         )
                     }.getOrNull()
-                }
-                onOrders(parsed)
-            }
-    }
 
     private fun handleFirestoreError(error: Exception, operationType: String, path: String) {
         val user = FirebaseAuth.getInstance().currentUser

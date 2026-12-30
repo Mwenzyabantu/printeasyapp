@@ -66,9 +66,22 @@ data class ShopEntity(
     val deliveryExtraPerKm: Double = 5.0,
     val deliveryFreeAbove: Double = 0.0,
     val onlineWebBaseUrl: String = "https://gen-lang-client-0139158060.web.app",
+    val subscriptionStatus: String = "active", // trial | active | expiring | expired (defaults active/Pro Studio for testing)
+    val subscriptionExpiresAtMillis: Long = 0L,
+    val moderationStatus: String = "active", // active | warned | suspended
     val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
-    fun onlineShopUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/shop/$shopCode"
+    fun onlineShopUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+
+    fun smartQrUrl(lanUrl: String?): String {
+        val base = onlineShopUrl()
+        val cleanLan = lanUrl?.trim().orEmpty()
+        return if (cleanLan.startsWith("http://") || cleanLan.startsWith("https://")) {
+            "$base&lan=${java.net.URLEncoder.encode(cleanLan, "UTF-8")}"
+        } else {
+            base
+        }
+    }
 
     fun toPricing(commissionPercent: Double = 0.0, flatFee: Double = 0.0): ShopPricing = ShopPricing(
         priceBw = priceBw,
@@ -125,6 +138,9 @@ data class OrderEntity(
     val proofImagePath: String?,
     val commissionSettled: Boolean = false,
     val ratingGiven: Int = 0,
+    val paymentProofRef: String = "",
+    val paymentProofStatus: String = "none", // none | submitted | verified | rejected
+    val reprintCount: Int = 0,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
 )
@@ -178,6 +194,10 @@ data class PlatformConfigEntity(
     val fileRetentionHours: Int = 72,
     val disputeWindowHours: Int = 24,
     val autoAcceptInShop: Boolean = true,
+    val starterMonthlyZmw: Double = 75.0,
+    val growthMonthlyZmw: Double = 150.0,
+    val proMonthlyZmw: Double = 290.0,
+    val trialDays: Int = 14,
 )
 
 @Entity(tableName = "commission_ledger")
@@ -191,4 +211,44 @@ data class LedgerEntryEntity(
     val shopPayout: Double,
     val settled: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "supply_items")
+data class SupplyItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val category: String = "paper", // paper | toner | binding | lamination | other
+    val quantity: Double = 0.0,
+    val unit: String = "reams",
+    val lowThreshold: Double = 2.0,
+    val unitCostZmw: Double = 0.0,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "b2b_wallets")
+data class B2bWalletEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val orgName: String,
+    val contactName: String = "",
+    val phone: String = "",
+    val balanceZmw: Double = 0.0,
+    val pageCredits: Int = 0,
+    val note: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "print_presets")
+data class PrintPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String,
+    val bwPages: Int = 1,
+    val colorPages: Int = 0,
+    val copies: Int = 1,
+    val staple: Boolean = false,
+    val binding: Boolean = false,
+    val lamination: Boolean = false,
+    val deliveryMethod: String = "pickup",
+    val paymentMethod: String = "cash",
+    val urgency: String = "standard",
+    val updatedAtMillis: Long = System.currentTimeMillis(),
 )

@@ -31,17 +31,27 @@ class PrintEasyRepository(
     private val messageDao = database.messageDao()
     private val configDao = database.platformConfigDao()
     private val ledgerDao = database.ledgerDao()
+    private val supplyDao = database.supplyDao()
+    private val b2bWalletDao = database.b2bWalletDao()
+    private val printPresetDao = database.printPresetDao()
 
     val shops: Flow<List<ShopEntity>> = shopDao.observeAllShops()
     val orders: Flow<List<OrderEntity>> = orderDao.observeAllOrders()
     val expenses: Flow<List<ExpenseEntity>> = expenseDao.observeAllExpenses()
     val cashSales: Flow<List<CashSaleEntity>> = cashSaleDao.observeAllCashSales()
+    val supplies: Flow<List<SupplyItemEntity>> = supplyDao.observeAll()
+    val b2bWallets: Flow<List<B2bWalletEntity>> = b2bWalletDao.observeAll()
+    val printPresets: Flow<List<PrintPresetEntity>> = printPresetDao.observeAll()
     val platformConfig: Flow<PlatformConfigEntity> = configDao.observeConfig().map {
         it ?: PlatformConfigEntity()
     }
 
     fun observeMessages(orderId: String): Flow<List<OrderMessageEntity>> =
         messageDao.observeMessagesForOrder(orderId)
+
+    val messageCounts: Flow<Map<String, Int>> = messageDao.observeMessageCounts().map { rows ->
+        rows.associate { it.orderId to it.cnt }
+    }
 
     suspend fun ensureSeeded() {
         if (configDao.getConfig() == null) {
@@ -218,7 +228,44 @@ class PrintEasyRepository(
         val existing = orderDao.getOrderById(order.id)
         if (existing == null) {
             orderDao.upsertOrder(order)
+        } else if (existing.status != order.status ||
+            existing.folderTag != order.folderTag ||
+            existing.paymentStatus != order.paymentStatus ||
+            existing.total != order.total
+        ) {
+            // Preserve local filePath & proofImagePath while refreshing cloud status/quote/payment
+            orderDao.upsertOrder(
+                existing.copy(
+                    status = order.status,
+                    folderTag = order.folderTag.ifBlank { existing.folderTag },
+                    paymentStatus = order.paymentStatus,
+                    paymentMethod = order.paymentMethod.ifBlank { existing.paymentMethod },
+                    total = if (order.total > 0.0) order.total else existing.total,
+                    updatedAtMillis = System.currentTimeMillis(),
+                ),
+            )
         }
+    }
+
+    suspend fun getMessagesForOrder(orderId: String): List<OrderMessageEntity> =
+        messageDao.getMessagesForOrder(orderId)
+
+    suspend fun importOrderMessagesIfNew(orderId: String, incoming: List<OrderMessageEntity>): List<OrderMessageEntity> {
+        if (incoming.isEmpty()) return emptyList()
+        val existing = messageDao.getMessagesForOrder(orderId)
+        val inserted = mutableListOf<OrderMessageEntity>()
+        for (msg in incoming) {
+            val dup = existing.any {
+                it.senderRole == msg.senderRole &&
+                    it.message.trim() == msg.message.trim() &&
+                    kotlin.math.abs(it.createdAtMillis - msg.createdAtMillis) < 15_000L
+            }
+            if (!dup) {
+                messageDao.insertMessage(msg)
+                inserted.add(msg)
+            }
+        }
+        return inserted
     }
 
     suspend fun sendMessage(orderId: String, senderRole: String, senderName: String, text: String) {
@@ -361,6 +408,55 @@ class PrintEasyRepository(
             customCapabilitiesJson = "[]",
             onboardingCompleted = false,
         )
+    }
+
+    suspend fun upsertSupply(item: SupplyItemEntity): Long = supplyDao.upsert(item.copy(updatedAtMillis = System.currentTimeMillis()))
+
+    suspend fun adjustSupply(item: SupplyItemEntity, delta: Double, logAsExpense: Boolean) {
+        val nextQty = (item.quantity + delta).coerceAtLeast(0.0)
+        supplyDao.updateQuantity(item.id, nextQty)
+        if (logAsExpense && delta > 0 && item.unitCostZmw > 0) {
+            expenseDao.insertExpense(
+                ExpenseEntity(
+                    title = "Restocked ${item.name} (+${if (delta % 1.0 == 0.0) delta.toInt() else delta} ${item.unit})",
+                    category = when (item.category) {
+                        "paper" -> "paper"
+                        "toner" -> "toner"
+                        else -> "other"
+                    },
+                    amount = delta * item.unitCostZmw,
+                    paymentMethod = "cash",
+                ),
+            )
+        }
+    }
+
+    suspend fun deleteSupply(id: Long) = supplyDao.deleteById(id)
+
+    suspend fun upsertB2bWallet(wallet: B2bWalletEntity): Long = b2bWalletDao.upsert(wallet.copy(updatedAtMillis = System.currentTimeMillis()))
+
+    suspend fun adjustB2bWallet(wallet: B2bWalletEntity, deltaZmw: Double, deltaPages: Int) {
+        val nextZmw = (wallet.balanceZmw + deltaZmw).coerceAtLeast(0.0)
+        val nextPages = (wallet.pageCredits + deltaPages).coerceAtLeast(0)
+        b2bWalletDao.updateBalance(wallet.id, nextZmw, nextPages)
+    }
+
+    suspend fun deleteB2bWallet(id: Long) = b2bWalletDao.deleteById(id)
+
+    suspend fun upsertPreset(preset: PrintPresetEntity): Long = printPresetDao.upsert(preset.copy(updatedAtMillis = System.currentTimeMillis()))
+
+    suspend fun deletePreset(id: Long) = printPresetDao.deleteById(id)
+
+    suspend fun updateOrderPaymentProof(orderId: String, ref: String, status: String) {
+        orderDao.updatePaymentProof(orderId, ref.trim(), status)
+        if (status == "verified") {
+            val order = orderDao.getOrderById(orderId) ?: return
+            orderDao.upsertOrder(order.copy(paymentStatus = "paid", updatedAtMillis = System.currentTimeMillis()))
+        }
+    }
+
+    suspend fun incrementOrderReprint(orderId: String) {
+        orderDao.incrementReprintCount(orderId)
     }
 
     companion object {

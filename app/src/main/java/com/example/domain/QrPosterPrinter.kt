@@ -179,7 +179,7 @@ object QrPosterPrinter {
         }
         canvas.drawText(shop.name, 297.5f, 68f, headerTitle)
         canvas.drawText(
-            if (isOfflineLan) "Scan to Print • No Mobile Data Needed" else "Scan to Order Online • Skip the Queue",
+            if (isOfflineLan) "Scan to Print • Shop Wi-Fi (0 Data)" else "Scan to Print • Auto-Uses Shop Wi-Fi or Online",
             297.5f,
             102f,
             headerSub,

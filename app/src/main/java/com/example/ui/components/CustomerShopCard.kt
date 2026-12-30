@@ -13,6 +13,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,14 +74,28 @@ fun CustomerShopCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = shop.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f),
-                    )
+                    ) {
+                        Text(
+                            text = shop.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (shop.isVerified) {
+                            Icon(
+                                imageVector = androidx.compose.material.icons.Icons.Rounded.Verified,
+                                contentDescription = "Verified studio",
+                                tint = androidx.compose.ui.graphics.Color(0xFF059669),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                     if (distanceKm != null) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),

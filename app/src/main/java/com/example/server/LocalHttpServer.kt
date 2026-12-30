@@ -2,11 +2,13 @@ package com.example.server
 
 import android.os.Build
 import com.example.data.OrderEntity
+import com.example.data.OrderMessageEntity
 import com.example.data.ShopEntity
 import com.example.domain.DocumentAnalysisResult
 import com.example.domain.DocumentAnalyzer
 import com.example.domain.FinishingSelection
 import com.example.domain.OrderStatus
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -42,7 +44,7 @@ data class IncomingLanUpload(
 /**
  * Pure Kotlin HTTP/1.1 ServerSocket engine powering Print Easy offline LAN:
  * - Serves Customer In-Shop Portal (/), Shop PC Counter Dashboard (/counter), Order Tracker (/order/<code>)
- * - Streams real PDF/image uploads up to 25 MB safely to app-private storage
+ * - Streams files of any size directly to app-private storage (limited only by device free space)
  * - Streams uploaded files back to a counter PC browser for instant printing
  */
 class LocalHttpServer(
@@ -60,6 +62,10 @@ class LocalHttpServer(
     private val statusProvider: () -> Triple<Long, Int, Int>,
     private val onServerError: (String) -> Unit,
     private val onClientSeen: (clientIp: String, deviceName: String) -> Unit = { _, _ -> },
+    private val assetProvider: ((String) -> ByteArray?)? = null,
+    private val messagesProvider: (orderId: String) -> List<OrderMessageEntity> = { emptyList() },
+    private val onOrderMessage: (orderId: String, senderRole: String, senderName: String, message: String, clientIp: String) -> OrderMessageEntity? = { _, _, _, _, _ -> null },
+    private val onOrderCancel: (orderId: String, clientIp: String) -> Boolean = { _, _ -> false },
 ) {
     private val running = AtomicBoolean(false)
     private var serverSocket: ServerSocket? = null
@@ -171,6 +177,11 @@ class LocalHttpServer(
                 onClientSeen(clientIp, ConnectedClient.parseDeviceName(headers["user-agent"]))
             }
 
+            if (method == "OPTIONS") {
+                writeBytesResponse(output, 204, "No Content", "text/plain; charset=utf-8", ByteArray(0), true)
+                return
+            }
+
             if (method == "POST" && path == "/api/inshop/upload") {
                 handleFileUpload(queryParams, contentLength, input, output, clientIp)
                 return
@@ -217,16 +228,17 @@ class LocalHttpServer(
             onRequestLogged("POST", "/api/inshop/upload", clientIp, 400)
             return
         }
-        if (contentLength > DocumentAnalyzer.MAX_UPLOAD_BYTES) {
-            writeJson(output, 413, "Payload Too Large", """{"error":"File exceeds 25 MB limit."}""", false)
-            onRequestLogged("POST", "/api/inshop/upload", clientIp, 413)
+        val freeSpace = dir.usableSpace
+        if (freeSpace > 0L && contentLength > freeSpace - (8L * 1024L * 1024L)) {
+            writeJson(output, 507, "Insufficient Storage", """{"error":"Not enough free storage on the shop phone for this file."}""", false)
+            onRequestLogged("POST", "/api/inshop/upload", clientIp, 507)
             return
         }
 
         val rawName = query["name"].orEmpty().ifBlank { "document.pdf" }
         val safeName = DocumentAnalyzer.sanitizeFileName(rawName)
         if (!DocumentAnalyzer.isAllowedExtension(safeName)) {
-            writeJson(output, 415, "Unsupported Media Type", """{"error":"Supported formats: PDF, PNG, JPG, WEBP, TXT."}""", false)
+            writeJson(output, 415, "Unsupported Media Type", """{"error":"Unsupported file type. Send PDF, images, Office docs, TXT, or ZIP."}""", false)
             onRequestLogged("POST", "/api/inshop/upload", clientIp, 415)
             return
         }
@@ -318,12 +330,40 @@ class LocalHttpServer(
     ) {
         val shop = shopProvider()
         when {
-            (method == "GET" || method == "HEAD") && (path == "/" || path == "/index.html" || path == "/in-shop") -> {
-                val ua = headers["user-agent"]
-                val detectedDevice = ConnectedClient.parseDeviceName(ua)
-                val formFactor = ConnectedClient.parseDeviceFormFactor(ua)
-                val html = WebPageTemplate.buildInShopPortal(shop, detectedDevice, formFactor)
-                writeBytesResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8), isHead)
+            (method == "GET" || method == "HEAD") && path == "/styles.css" && assetProvider != null -> {
+                val css = assetProvider.invoke("webapp/styles.css")
+                if (css != null) {
+                    writeBytesResponse(output, 200, "OK", "text/css; charset=utf-8", css, isHead)
+                    onRequestLogged(method, path, clientIp, 200)
+                } else {
+                    writeBytesResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "Not found".toByteArray(), isHead)
+                }
+            }
+
+            (method == "GET" || method == "HEAD") && path == "/app.js" && assetProvider != null -> {
+                val js = assetProvider.invoke("webapp/app.js")
+                if (js != null) {
+                    writeBytesResponse(output, 200, "OK", "application/javascript; charset=utf-8", js, isHead)
+                    onRequestLogged(method, path, clientIp, 200)
+                } else {
+                    writeBytesResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "Not found".toByteArray(), isHead)
+                }
+            }
+
+            (method == "GET" || method == "HEAD") && (
+                path == "/" || path == "/index.html" || path == "/in-shop" ||
+                    path == "/orders" || path.startsWith("/shop/")
+                ) -> {
+                val webIndex = assetProvider?.invoke("webapp/index.html")
+                if (webIndex != null) {
+                    writeBytesResponse(output, 200, "OK", "text/html; charset=utf-8", webIndex, isHead)
+                } else {
+                    val ua = headers["user-agent"]
+                    val detectedDevice = ConnectedClient.parseDeviceName(ua)
+                    val formFactor = ConnectedClient.parseDeviceFormFactor(ua)
+                    val html = WebPageTemplate.buildInShopPortal(shop, detectedDevice, formFactor)
+                    writeBytesResponse(output, 200, "OK", "text/html; charset=utf-8", html.toByteArray(StandardCharsets.UTF_8), isHead)
+                }
                 onRequestLogged(method, path, clientIp, 200)
             }
 
@@ -347,8 +387,38 @@ class LocalHttpServer(
             }
 
             (method == "GET" || method == "HEAD") && path == "/api/shop" -> {
-                val json = """{"id":"${WebPageTemplate.escapeJson(shop.id)}","name":"${WebPageTemplate.escapeJson(shop.name)}","location":"${WebPageTemplate.escapeJson(shop.location)}","shopCode":"${WebPageTemplate.escapeJson(shop.shopCode)}","status":"${WebPageTemplate.escapeJson(shop.status)}","priceBw":${shop.priceBw},"priceColor":${shop.priceColor}}"""
-                writeJson(output, 200, "OK", json, isHead)
+                val obj = JSONObject().apply {
+                    put("id", shop.id)
+                    put("name", shop.name)
+                    put("description", shop.description)
+                    put("location", shop.location)
+                    put("landmarkDirections", shop.landmarkDirections)
+                    put("logoBase64", shop.logoBase64)
+                    put("shopCode", shop.shopCode)
+                    put("status", shop.status)
+                    put("phone", shop.phone)
+                    put("whatsapp", shop.whatsapp)
+                    put("openingHours", shop.openingHours)
+                    put("operatingHoursJson", shop.operatingHoursJson)
+                    put("capabilitiesJson", shop.capabilitiesJson)
+                    put("customCapabilitiesJson", shop.customCapabilitiesJson)
+                    put("acceptsCash", shop.acceptsCash)
+                    put("acceptsMtn", shop.acceptsMtn)
+                    put("acceptsAirtel", shop.acceptsAirtel)
+                    put("acceptsZamtel", shop.acceptsZamtel)
+                    put("deliveryAvailable", shop.deliveryAvailable)
+                    put("latitude", shop.latitude)
+                    put("longitude", shop.longitude)
+                    put("priceBw", shop.priceBw)
+                    put("priceColor", shop.priceColor)
+                    put("staplePrice", shop.staplePrice)
+                    put("bindingPrice", shop.bindingPrice)
+                    put("laminationPrice", shop.laminationPrice)
+                    put("holePunchPrice", shop.holePunchPrice)
+                    put("onlineWebBaseUrl", shop.onlineWebBaseUrl)
+                    put("lanMode", true)
+                }
+                writeJson(output, 200, "OK", obj.toString(), isHead)
                 onRequestLogged(method, path, clientIp, 200)
             }
 
@@ -418,6 +488,82 @@ class LocalHttpServer(
                 }
             }
 
+            (method == "GET" || method == "HEAD") && path.startsWith("/api/orders/") && path.endsWith("/messages") -> {
+                val rawId = path.removePrefix("/api/orders/").removeSuffix("/messages").trim('/')
+                val idOrCode = runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
+                val order = orderByIdProvider(idOrCode) ?: orderByCodeProvider(idOrCode)
+                if (order == null) {
+                    writeJson(output, 404, "Not Found", """{"error":"Order not found."}""", isHead)
+                    onRequestLogged(method, path, clientIp, 404)
+                } else {
+                    val arr = JSONArray()
+                    messagesProvider(order.id).forEach { m ->
+                        arr.put(
+                            JSONObject().apply {
+                                put("id", m.id.toString())
+                                put("orderId", m.orderId)
+                                put("senderRole", m.senderRole)
+                                put("senderName", m.senderName)
+                                put("message", m.message)
+                                put("createdAtMillis", m.createdAtMillis)
+                            },
+                        )
+                    }
+                    writeJson(output, 200, "OK", arr.toString(), isHead)
+                    onRequestLogged(method, path, clientIp, 200)
+                }
+            }
+
+            method == "POST" && path.startsWith("/api/orders/") && path.endsWith("/messages") -> {
+                val rawId = path.removePrefix("/api/orders/").removeSuffix("/messages").trim('/')
+                val idOrCode = runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
+                val order = orderByIdProvider(idOrCode) ?: orderByCodeProvider(idOrCode)
+                if (order == null) {
+                    writeJson(output, 404, "Not Found", """{"error":"Order not found."}""", false)
+                    onRequestLogged(method, path, clientIp, 404)
+                } else {
+                    val raw = String(bodyBytes, StandardCharsets.UTF_8)
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    val msg = json?.optString("message", "")?.trim().orEmpty().take(1000)
+                    val role = if (json?.optString("senderRole", "customer") == "shop") "shop" else "customer"
+                    val sender = json?.optString("senderName", "")?.trim().orEmpty()
+                        .ifBlank { if (role == "shop") shop.name else order.customerName }
+                        .take(100)
+                    if (msg.isEmpty()) {
+                        writeJson(output, 400, "Bad Request", """{"error":"Message cannot be empty."}""", false)
+                        onRequestLogged(method, path, clientIp, 400)
+                    } else {
+                        val saved = onOrderMessage(order.id, role, sender, msg, clientIp)
+                        val resp = JSONObject().apply {
+                            put("ok", saved != null)
+                            put("orderId", order.id)
+                            put("senderRole", role)
+                            put("senderName", sender)
+                            put("message", msg)
+                            put("createdAtMillis", saved?.createdAtMillis ?: System.currentTimeMillis())
+                        }
+                        writeJson(output, if (saved != null) 200 else 500, if (saved != null) "OK" else "Error", resp.toString(), false)
+                        onRequestLogged(method, path, clientIp, if (saved != null) 200 else 500)
+                    }
+                }
+            }
+
+            method == "POST" && path.startsWith("/api/orders/") && path.endsWith("/cancel") -> {
+                val rawId = path.removePrefix("/api/orders/").removeSuffix("/cancel").trim('/')
+                val idOrCode = runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
+                val order = orderByIdProvider(idOrCode) ?: orderByCodeProvider(idOrCode)
+                val ok = if (order != null && order.status in listOf(OrderStatus.REQUESTED.key, OrderStatus.QUOTED.key)) {
+                    onOrderCancel(order.id, clientIp)
+                } else false
+                if (ok) {
+                    writeJson(output, 200, "OK", """{"ok":true,"status":"cancelled"}""", false)
+                    onRequestLogged(method, path, clientIp, 200)
+                } else {
+                    writeJson(output, 400, "Bad Request", """{"error":"Order cannot be cancelled at this stage."}""", false)
+                    onRequestLogged(method, path, clientIp, 400)
+                }
+            }
+
             (method == "GET" || method == "HEAD") && path == "/api/order-status" -> {
                 val code = query["code"].orEmpty().trim()
                 val order = if (code.isNotEmpty()) orderByCodeProvider(code) else null
@@ -426,8 +572,29 @@ class LocalHttpServer(
                     onRequestLogged(method, path, clientIp, 404)
                 } else {
                     val label = OrderStatus.fromKey(order.status).label
-                    val json = """{"id":"${WebPageTemplate.escapeJson(order.id)}","pickupCode":"${WebPageTemplate.escapeJson(order.pickupCode)}","customerName":"${WebPageTemplate.escapeJson(order.customerName)}","fileName":"${WebPageTemplate.escapeJson(order.fileName)}","status":"${WebPageTemplate.escapeJson(order.status)}","statusLabel":"${WebPageTemplate.escapeJson(label)}","totalPages":${order.totalPages},"colorPages":${order.colorPages},"bwPages":${order.bwPages},"copies":${order.copies},"finishing":"${WebPageTemplate.escapeJson(order.finishingSummary)}","folderTag":"${WebPageTemplate.escapeJson(order.folderTag)}","paymentMethod":"${WebPageTemplate.escapeJson(order.paymentMethod)}","paymentStatus":"${WebPageTemplate.escapeJson(order.paymentStatus)}","total":${"%.2f".format(Locale.US, order.total)},"eta":"${WebPageTemplate.escapeJson(order.quoteEta)}"}"""
-                    writeJson(output, 200, "OK", json, isHead)
+                    val obj = JSONObject().apply {
+                        put("id", order.id)
+                        put("shopId", order.shopId)
+                        put("shopName", order.shopName)
+                        put("pickupCode", order.pickupCode)
+                        put("customerName", order.customerName)
+                        put("fileName", order.fileName)
+                        put("status", order.status)
+                        put("statusLabel", label)
+                        put("totalPages", order.totalPages)
+                        put("colorPages", order.colorPages)
+                        put("bwPages", order.bwPages)
+                        put("copies", order.copies)
+                        put("finishing", order.finishingSummary)
+                        put("folderTag", order.folderTag)
+                        put("paymentMethod", order.paymentMethod)
+                        put("paymentStatus", order.paymentStatus)
+                        put("total", String.format(Locale.US, "%.2f", order.total).toDouble())
+                        put("eta", order.quoteEta)
+                        put("note", order.quoteNote)
+                        put("source", order.source)
+                    }
+                    writeJson(output, 200, "OK", obj.toString(), isHead)
                     onRequestLogged(method, path, clientIp, 200)
                 }
             }
@@ -440,8 +607,16 @@ class LocalHttpServer(
             }
 
             (method == "GET" || method == "HEAD") && path == "/api/ping" -> {
-                val json = """{"status":"ok","timestamp":${System.currentTimeMillis()}}"""
-                writeJson(output, 200, "OK", json, isHead)
+                val obj = JSONObject().apply {
+                    put("status", "ok")
+                    put("app", "Print Easy")
+                    put("shopId", shop.id)
+                    put("shopCode", shop.shopCode)
+                    put("shopName", shop.name)
+                    put("lan", true)
+                    put("timestamp", System.currentTimeMillis())
+                }
+                writeJson(output, 200, "OK", obj.toString(), isHead)
                 onRequestLogged(method, path, clientIp, 200)
             }
 
@@ -453,7 +628,7 @@ class LocalHttpServer(
                 writeBytesResponse(output, 204, "No Content", "image/x-icon", ByteArray(0), true)
             }
 
-            method != "GET" && method != "HEAD" && method != "POST" -> {
+            method != "GET" && method != "HEAD" && method != "POST" && method != "OPTIONS" -> {
                 writeJson(output, 405, "Method Not Allowed", """{"error":"Method not allowed"}""", false)
                 onRequestLogged(method, path, clientIp, 405)
             }
@@ -549,6 +724,10 @@ class LocalHttpServer(
             append("Content-Length: ").append(body.size).append("\r\n")
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\r\n")
+            append("Access-Control-Allow-Headers: Content-Type\r\n")
+            append("Access-Control-Allow-Private-Network: true\r\n")
             append("Connection: close\r\n\r\n")
         }
         output.write(headers.toByteArray(StandardCharsets.US_ASCII))
@@ -570,6 +749,8 @@ class LocalHttpServer(
             append("Content-Disposition: attachment; filename=\"").append(downloadName).append("\"\r\n")
             append("Cache-Control: no-store\r\n")
             append("X-Content-Type-Options: nosniff\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Private-Network: true\r\n")
             append("Connection: close\r\n\r\n")
         }
         output.write(headers.toByteArray(StandardCharsets.US_ASCII))
@@ -608,7 +789,7 @@ class LocalHttpServer(
 
     companion object {
         private const val MAX_WORKERS = 12
-        private const val SOCKET_TIMEOUT_MS = 15_000
+        private const val SOCKET_TIMEOUT_MS = 120_000
         private const val MAX_REQUEST_LINE_BYTES = 8 * 1024
         private const val MAX_HEADER_LINE_BYTES = 4 * 1024
         private const val MAX_TOTAL_HEADER_BYTES = 16 * 1024

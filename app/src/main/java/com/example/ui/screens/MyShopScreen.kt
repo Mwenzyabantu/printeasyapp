@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +72,7 @@ fun MyShopScreen(
     onRerunOnboarding: () -> Unit,
     onSignOut: () -> Unit,
     onMessage: (String) -> Unit,
+    onDirtyStateChanged: (changedFields: List<String>, onSave: () -> Unit, onDiscard: () -> Unit) -> Unit = { _, _, _ -> },
 ) {
     val shop = state.shop ?: return
     val cs = MaterialTheme.colorScheme
@@ -180,6 +182,71 @@ fun MyShopScreen(
         ) {
             onMessage("Shop settings saved & synced.")
         }
+    }
+
+    fun discardAll() {
+        name = shop.name
+        ownerName = shop.ownerName
+        description = shop.description
+        logoBase64 = shop.logoBase64
+        status = ShopStatus.fromKey(shop.status)
+        email = shop.email
+        phone = shop.phone
+        whatsapp = shop.whatsapp
+        mtnNumber = shop.mtnNumber
+        airtelNumber = shop.airtelNumber
+        zamtelNumber = shop.zamtelNumber
+        acceptsCash = shop.acceptsCash
+        acceptsMtn = shop.acceptsMtn
+        acceptsAirtel = shop.acceptsAirtel
+        acceptsZamtel = shop.acceptsZamtel
+        operatingHours = OperatingHours.fromJson(shop.operatingHoursJson)
+        capabilities = CapabilityCatalog.settingsFromJson(shop.capabilitiesJson)
+        customCapabilities = CapabilityCatalog.customFromJson(shop.customCapabilitiesJson)
+        address = shop.location
+        landmarkDirections = shop.landmarkDirections
+        lat = shop.latitude
+        lng = shop.longitude
+        deliveryAvailable = shop.deliveryAvailable
+        flatRateEnabled = shop.deliveryFlatRateEnabled
+        flatFeeText = "%.2f".format(shop.deliveryFlatFee)
+        baseFeeText = "%.2f".format(shop.deliveryBaseRate)
+        baseKmText = "%.1f".format(shop.deliveryBaseKm)
+        extraPerKmText = "%.2f".format(shop.deliveryExtraPerKm)
+        freeAboveText = if (shop.deliveryFreeAbove > 0) "%.2f".format(shop.deliveryFreeAbove) else ""
+        rushExpressText = "%.2f".format(shop.rushExpress)
+        rushUrgentText = "%.2f".format(shop.rushUrgent)
+    }
+
+    val changedFields = buildList {
+        if (name != shop.name) add("Shop name")
+        if (ownerName != shop.ownerName) add("Owner / manager name")
+        if (description != shop.description) add("Public tagline")
+        if (logoBase64 != shop.logoBase64) add("Shop logo")
+        if (status.key != shop.status) add("Shop status (${status.label})")
+        if (phone != shop.phone || whatsapp != shop.whatsapp || email != shop.email) add("Contact details")
+        if (mtnNumber != shop.mtnNumber || airtelNumber != shop.airtelNumber || zamtelNumber != shop.zamtelNumber) add("Mobile money numbers")
+        if (acceptsCash != shop.acceptsCash || acceptsMtn != shop.acceptsMtn || acceptsAirtel != shop.acceptsAirtel || acceptsZamtel != shop.acceptsZamtel) add("Accepted payment methods")
+        if (operatingHours.toJson() != OperatingHours.fromJson(shop.operatingHoursJson).toJson()) add("Operating hours")
+        if (kotlin.math.abs(lat - shop.latitude) > 0.00001 || kotlin.math.abs(lng - shop.longitude) > 0.00001) add("Map location pin")
+        if (address != shop.location) add("Street address")
+        if (landmarkDirections != shop.landmarkDirections) add("Landmark directions")
+        if (CapabilityCatalog.settingsToJson(capabilities) != CapabilityCatalog.settingsToJson(CapabilityCatalog.settingsFromJson(shop.capabilitiesJson)) ||
+            CapabilityCatalog.customToJson(customCapabilities) != CapabilityCatalog.customToJson(CapabilityCatalog.customFromJson(shop.customCapabilitiesJson))
+        ) add("Services & pricing")
+        if (deliveryAvailable != shop.deliveryAvailable || flatRateEnabled != shop.deliveryFlatRateEnabled ||
+            flatFeeText != "%.2f".format(shop.deliveryFlatFee) || baseFeeText != "%.2f".format(shop.deliveryBaseRate) ||
+            baseKmText != "%.1f".format(shop.deliveryBaseKm) || extraPerKmText != "%.2f".format(shop.deliveryExtraPerKm) ||
+            freeAboveText != (if (shop.deliveryFreeAbove > 0) "%.2f".format(shop.deliveryFreeAbove) else "")
+        ) add("Delivery settings")
+        if (rushExpressText != "%.2f".format(shop.rushExpress) || rushUrgentText != "%.2f".format(shop.rushUrgent)) add("Rush turnaround pricing")
+    }
+
+    androidx.compose.runtime.LaunchedEffect(changedFields) {
+        onDirtyStateChanged(changedFields, { saveAll() }, { discardAll() })
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onDirtyStateChanged(emptyList(), {}, {}) }
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -298,37 +365,85 @@ fun MyShopScreen(
             // Pricing per enabled service + Delivery Tiers + Turnaround
             item {
                 SettingsCard(title = "Pricing & Delivery") {
+                    val priceDrafts = remember(shop.id) { mutableStateMapOf<String, String>() }
                     capabilities.filter { it.enabled }.forEach { cap ->
                         val def = CapabilityCatalog.defForKey(cap.key) ?: return@forEach
-                        Row(
+                        val draftText = priceDrafts[cap.key] ?: if (cap.price == 0.0) "" else {
+                            if (cap.price % 1.0 == 0.0) cap.price.toInt().toString() else cap.price.toString()
+                        }
+                        val priceMode = when {
+                            cap.askForQuote -> "quote"
+                            cap.isFree -> "free"
+                            else -> "fixed"
+                        }
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(def.label, style = MaterialTheme.typography.bodyMedium)
-                                Text(def.defaultUnit, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(def.label, style = MaterialTheme.typography.bodyMedium)
+                                    Text(def.defaultUnit, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                }
+                                if (priceMode == "fixed") {
+                                    OutlinedTextField(
+                                        value = draftText,
+                                        onValueChange = { raw ->
+                                            val cleaned = raw.filter { it.isDigit() || it == '.' }
+                                            if (cleaned.count { it == '.' } <= 1) {
+                                                priceDrafts[cap.key] = cleaned
+                                                val p = cleaned.toDoubleOrNull() ?: 0.0
+                                                capabilities = capabilities.map {
+                                                    if (it.key == cap.key) it.copy(price = p.coerceAtLeast(0.0), isFree = false, askForQuote = false) else it
+                                                }
+                                            }
+                                        },
+                                        prefix = { Text("K") },
+                                        placeholder = { Text("0.00") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.width(110.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (priceMode == "free") "Free" else "Quote",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = cs.primary,
+                                    )
+                                }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Quote", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                Switch(
-                                    checked = cap.askForQuote,
-                                    onCheckedChange = { quote ->
-                                        capabilities = capabilities.map { if (it.key == cap.key) it.copy(askForQuote = quote) else it }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = priceMode == "fixed",
+                                    onClick = {
+                                        capabilities = capabilities.map {
+                                            if (it.key == cap.key) it.copy(askForQuote = false, isFree = false) else it
+                                        }
                                     },
+                                    label = { Text("Fixed") },
                                 )
-                            }
-                            if (!cap.askForQuote) {
-                                OutlinedTextField(
-                                    value = if (cap.price == 0.0) "" else "%.2f".format(cap.price),
-                                    onValueChange = { raw ->
-                                        val p = raw.toDoubleOrNull() ?: 0.0
-                                        capabilities = capabilities.map { if (it.key == cap.key) it.copy(price = p.coerceAtLeast(0.0)) else it }
+                                FilterChip(
+                                    selected = priceMode == "free",
+                                    onClick = {
+                                        priceDrafts[cap.key] = "0"
+                                        capabilities = capabilities.map {
+                                            if (it.key == cap.key) it.copy(price = 0.0, isFree = true, askForQuote = false) else it
+                                        }
                                     },
-                                    prefix = { Text("K") },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.width(104.dp),
+                                    label = { Text("Free") },
+                                )
+                                FilterChip(
+                                    selected = priceMode == "quote",
+                                    onClick = {
+                                        capabilities = capabilities.map {
+                                            if (it.key == cap.key) it.copy(askForQuote = true, isFree = false) else it
+                                        }
+                                    },
+                                    label = { Text("Quote") },
                                 )
                             }
                         }

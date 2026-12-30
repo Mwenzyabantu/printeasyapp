@@ -508,12 +508,12 @@ object CustomerPortalHtml {
         <!-- Step 1: Upload -->
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title"><span class="step-badge">1</span>Choose Your File</h2>
-            <span class="hint">PDF, Image, TXT · max 25 MB</span>
+            <h2 class="card-title"><span class="step-badge">1</span>Choose Your Files</h2>
+            <span class="hint">Any size · Select one or multiple files</span>
           </div>
 
           <div class="dropzone" id="dropzone">
-            <input id="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt" />
+            <input id="fileInput" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,*/*" />
             <div class="drop-icon">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -521,17 +521,17 @@ object CustomerPortalHtml {
                 <line x1="12" y1="3" x2="12" y2="15"/>
               </svg>
             </div>
-            <p class="drop-cta" id="dropCta">Drop your file here or tap to browse</p>
-            <p class="drop-meta">PDF pages &amp; color pages are detected automatically on the shop phone.</p>
+            <p class="drop-cta" id="dropCta">Drop files here or tap to browse</p>
+            <p class="drop-meta">Pick one or more files — PDF pages &amp; color pages are detected automatically.</p>
           </div>
 
-          <div id="filePreview" class="file-preview hidden">
-            <div id="fileThumb" class="thumb">PDF</div>
-            <div class="file-info">
-              <div class="file-name" id="fileNameLabel">document.pdf</div>
-              <div class="file-sub" id="fileMetaLabel">Ready to send</div>
+          <div id="filePreviewList" class="hidden" style="display:grid;gap:8px;margin-top:10px;"></div>
+          <div id="filePreviewActions" class="hidden" style="display:flex;gap:8px;justify-content:space-between;align-items:center;margin-top:10px;">
+            <span class="hint" id="fileBatchHint"></span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="btn-mini" id="addMoreFilesBtn">+ Add More</button>
+              <button type="button" class="btn-mini" id="removeFileBtn">Clear</button>
             </div>
-            <button type="button" class="btn-mini" id="removeFileBtn">Change</button>
           </div>
         </section>
 
@@ -733,11 +733,11 @@ object CustomerPortalHtml {
       };
 
       var state = {
-        file: null,
+        files: [],
         mode: 'auto',
         payment: 'cash',
         finishing: { staple: false, binding: false, lamination: false, holePunch: false },
-        thumbUrl: null
+        thumbUrls: []
       };
 
       function fmt(n) { return 'K' + Number(n || 0).toFixed(2); }
@@ -890,45 +890,99 @@ object CustomerPortalHtml {
       document.getElementById('estPages').addEventListener('input', updateEstimate);
       updateEstimate();
 
-      // File preview & drag/drop
+      // Multi-file preview & drag/drop
       var dropzone = document.getElementById('dropzone');
       var fileInput = document.getElementById('fileInput');
-      var preview = document.getElementById('filePreview');
-      var thumb = document.getElementById('fileThumb');
+      var previewList = document.getElementById('filePreviewList');
+      var previewActions = document.getElementById('filePreviewActions');
+      var batchHint = document.getElementById('fileBatchHint');
 
-      function setSelectedFile(file) {
-        if (!file) return;
-        if (file.size > 25 * 1024 * 1024) {
-          showFeedback('File is larger than 25 MB. Please choose a smaller file.', 'err');
+      function clearThumbUrls() {
+        (state.thumbUrls || []).forEach(function (u) { try { URL.revokeObjectURL(u); } catch (e) {} });
+        state.thumbUrls = [];
+      }
+
+      function renderFileList() {
+        clearThumbUrls();
+        if (!state.files.length) {
+          previewList.classList.add('hidden');
+          previewActions.classList.add('hidden');
+          dropzone.classList.remove('hidden');
           return;
         }
-        state.file = file;
-        hideFeedback();
-        document.getElementById('fileNameLabel').textContent = file.name;
-        var ext = (file.name.split('.').pop() || 'FILE').toUpperCase();
-        var isPdf = ext === 'PDF';
-        document.getElementById('fileMetaLabel').textContent =
-          humanSize(file.size) + (isPdf ? ' · Pages scanned automatically' : ' · Ready to send');
-
-        if (state.thumbUrl) { URL.revokeObjectURL(state.thumbUrl); state.thumbUrl = null; }
-        if (file.type && file.type.indexOf('image/') === 0) {
-          state.thumbUrl = URL.createObjectURL(file);
-          thumb.innerHTML = '<img src="' + state.thumbUrl + '" alt="preview" style="width:100%;height:100%;object-fit:cover;" />';
-        } else {
-          thumb.textContent = ext.slice(0, 4);
-        }
         dropzone.classList.add('hidden');
-        preview.classList.remove('hidden');
+        previewList.classList.remove('hidden');
+        previewActions.classList.remove('hidden');
+        previewList.innerHTML = '';
+        state.files.forEach(function (file, idx) {
+          var row = document.createElement('div');
+          row.className = 'file-preview';
+          row.style.marginTop = '0';
+          var ext = (file.name.split('.').pop() || 'FILE').toUpperCase();
+          var isPdf = ext === 'PDF';
+          var thumbHtml = ext.slice(0, 4);
+          if (file.type && file.type.indexOf('image/') === 0) {
+            var u = URL.createObjectURL(file);
+            state.thumbUrls.push(u);
+            thumbHtml = '<img src="' + u + '" alt="preview" style="width:100%;height:100%;object-fit:cover;" />';
+          }
+          var thumbDiv = document.createElement('div');
+          thumbDiv.className = 'thumb';
+          thumbDiv.innerHTML = thumbHtml;
+          var infoDiv = document.createElement('div');
+          infoDiv.className = 'file-info';
+          var nameDiv = document.createElement('div');
+          nameDiv.className = 'file-name';
+          nameDiv.textContent = file.name;
+          var subDiv = document.createElement('div');
+          subDiv.className = 'file-sub';
+          subDiv.textContent = humanSize(file.size) + (isPdf ? ' · Pages scanned automatically' : ' · Ready to send');
+          infoDiv.appendChild(nameDiv);
+          infoDiv.appendChild(subDiv);
+          var rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'btn-mini';
+          rmBtn.textContent = 'Remove';
+          rmBtn.addEventListener('click', function () {
+            state.files.splice(idx, 1);
+            renderFileList();
+          });
+          row.appendChild(thumbDiv);
+          row.appendChild(infoDiv);
+          row.appendChild(rmBtn);
+          previewList.appendChild(row);
+        });
+        batchHint.textContent = state.files.length === 1
+          ? '1 file ready'
+          : state.files.length + ' files ready (each gets a pickup code)';
+      }
+
+      function addSelectedFiles(fileList) {
+        if (!fileList || !fileList.length) return;
+        hideFeedback();
+        var existing = {};
+        state.files.forEach(function (f) { existing[f.name + '|' + f.size + '|' + f.lastModified] = true; });
+        Array.prototype.forEach.call(fileList, function (f) {
+          var key = f.name + '|' + f.size + '|' + f.lastModified;
+          if (!existing[key]) {
+            existing[key] = true;
+            state.files.push(f);
+          }
+        });
+        renderFileList();
       }
 
       fileInput.addEventListener('change', function () {
-        if (fileInput.files && fileInput.files[0]) setSelectedFile(fileInput.files[0]);
+        if (fileInput.files && fileInput.files.length) addSelectedFiles(fileInput.files);
+        fileInput.value = '';
+      });
+      document.getElementById('addMoreFilesBtn').addEventListener('click', function () {
+        fileInput.click();
       });
       document.getElementById('removeFileBtn').addEventListener('click', function () {
-        state.file = null;
+        state.files = [];
         fileInput.value = '';
-        preview.classList.add('hidden');
-        dropzone.classList.remove('hidden');
+        renderFileList();
       });
 
       ['dragenter', 'dragover'].forEach(function (ev) {
@@ -938,8 +992,8 @@ object CustomerPortalHtml {
         dropzone.addEventListener(ev, function (e) { e.preventDefault(); dropzone.classList.remove('drag-over'); });
       });
       dropzone.addEventListener('drop', function (e) {
-        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-          setSelectedFile(e.dataTransfer.files[0]);
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          addSelectedFiles(e.dataTransfer.files);
         }
       });
 
@@ -972,80 +1026,109 @@ object CustomerPortalHtml {
         });
       }
 
+      function uploadSingleFile(file, idx, totalFiles, custName, baseNote, onPct) {
+        return new Promise(function (resolve, reject) {
+          var noteVal = totalFiles > 1
+            ? ('[Batch ' + (idx + 1) + '/' + totalFiles + '] ' + baseNote).trim()
+            : baseNote;
+          var params = new URLSearchParams({
+            name: file.name,
+            customer: custName,
+            copies: String(Math.max(1, parseInt(document.getElementById('copies').value || '1', 10))),
+            estPages: String(Math.max(1, parseInt(document.getElementById('estPages').value || '1', 10))),
+            colorMode: state.mode,
+            staple: state.finishing.staple ? '1' : '0',
+            binding: state.finishing.binding ? '1' : '0',
+            lamination: state.finishing.lamination ? '1' : '0',
+            holePunch: state.finishing.holePunch ? '1' : '0',
+            payment: state.payment,
+            note: noteVal.slice(0, 300)
+          });
+          var xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/inshop/upload?' + params.toString(), true);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.upload.onprogress = function (e) {
+            if (e.lengthComputable) onPct(Math.min(96, Math.round((e.loaded / e.total) * 100)));
+          };
+          xhr.onload = function () {
+            var data = {};
+            try { data = JSON.parse(xhr.responseText || '{}'); } catch (err) {}
+            if (xhr.status < 200 || xhr.status >= 300) reject(new Error(data.error || 'Upload failed. Please try again.'));
+            else resolve(data);
+          };
+          xhr.onerror = function () {
+            reject(new Error('Could not reach the shop phone. Stay connected to the shop Wi-Fi/Hotspot.'));
+          };
+          xhr.send(file);
+        });
+      }
+
       function sendOrder() {
-        if (!state.file) {
-          showFeedback('Please choose a PDF, image, or TXT file first.', 'err');
+        if (!state.files.length) {
+          showFeedback('Please choose at least one PDF, image, or TXT file first.', 'err');
           window.scrollTo({ top: 0, behavior: 'smooth' });
           return;
         }
         var custName = document.getElementById('customerName').value.trim() || 'Walk-in Customer';
+        var baseNote = document.getElementById('note').value.trim();
         try { localStorage.setItem('pe_customer_name', custName === 'Walk-in Customer' ? '' : custName); } catch (e) {}
 
-        var params = new URLSearchParams({
-          name: state.file.name,
-          customer: custName,
-          copies: String(Math.max(1, parseInt(document.getElementById('copies').value || '1', 10))),
-          estPages: String(Math.max(1, parseInt(document.getElementById('estPages').value || '1', 10))),
-          colorMode: state.mode,
-          staple: state.finishing.staple ? '1' : '0',
-          binding: state.finishing.binding ? '1' : '0',
-          lamination: state.finishing.lamination ? '1' : '0',
-          holePunch: state.finishing.holePunch ? '1' : '0',
-          payment: state.payment,
-          note: document.getElementById('note').value.trim()
-        });
-
+        var totalFiles = state.files.length;
         hideFeedback();
-        setBusy(true, 'Uploading…');
+        setBusy(true, totalFiles > 1 ? ('Uploading ' + totalFiles + ' files…') : 'Uploading…');
         var pw = document.getElementById('progressWrap');
         var pb = document.getElementById('progressBar');
         var pt = document.getElementById('progressText');
         var pp = document.getElementById('progressPct');
         pw.classList.remove('hidden');
         pb.style.width = '5%';
-        pt.textContent = 'Sending file to shop counter…';
+        pt.textContent = totalFiles > 1 ? ('Sending file 1 of ' + totalFiles + '…') : 'Sending file to shop counter…';
         pp.textContent = '0%';
 
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/inshop/upload?' + params.toString(), true);
-        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        var results = [];
+        var chain = Promise.resolve();
+        state.files.forEach(function (file, idx) {
+          chain = chain.then(function () {
+            pt.textContent = totalFiles > 1
+              ? ('Sending file ' + (idx + 1) + ' of ' + totalFiles + ': ' + file.name)
+              : 'Sending file to shop counter…';
+            return uploadSingleFile(file, idx, totalFiles, custName, baseNote, function (pct) {
+              var overall = Math.round(((idx + pct / 100) / totalFiles) * 100);
+              pb.style.width = overall + '%';
+              pp.textContent = overall + '%';
+            }).then(function (data) {
+              saveRecentCode(data.pickupCode);
+              results.push(data);
+            });
+          });
+        });
 
-        xhr.upload.onprogress = function (e) {
-          if (e.lengthComputable) {
-            var pct = Math.min(96, Math.round((e.loaded / e.total) * 100));
-            pb.style.width = pct + '%';
-            pp.textContent = pct + '%';
-            if (pct >= 96) pt.textContent = 'Scanning PDF pages…';
-          }
-        };
-
-        xhr.onload = function () {
+        chain.then(function () {
           setBusy(false);
           pw.classList.add('hidden');
-          var data = {};
-          try { data = JSON.parse(xhr.responseText || '{}'); } catch (err) {}
-          if (xhr.status < 200 || xhr.status >= 300) {
-            showFeedback(data.error || 'Upload failed. Please try again.', 'err');
-            return;
+          var first = results[0];
+          if (results.length === 1) {
+            document.getElementById('pickupCode').textContent = first.pickupCode;
+            document.getElementById('pickupCode').style.fontSize = '';
+            document.getElementById('orderSummary').textContent =
+              first.fileName + ' · ' + first.totalPages + 'p (' + first.colorPages + ' color, ' + first.bwPages + ' B&W) × ' + first.copies + ' = ' + fmt(first.total);
+          } else {
+            var grandTotal = results.reduce(function (s, r) { return s + Number(r.total || 0); }, 0);
+            document.getElementById('pickupCode').textContent = results.map(function (r) { return '#' + r.pickupCode; }).join(' · ');
+            document.getElementById('pickupCode').style.fontSize = '1.8rem';
+            document.getElementById('orderSummary').textContent =
+              results.length + ' files queued · Total ' + fmt(grandTotal);
           }
-          saveRecentCode(data.pickupCode);
-          document.getElementById('pickupCode').textContent = data.pickupCode;
-          document.getElementById('orderSummary').textContent =
-            data.fileName + ' · ' + data.totalPages + 'p (' + data.colorPages + ' color, ' + data.bwPages + ' B&W) × ' + data.copies + ' = ' + fmt(data.total);
-          document.getElementById('trackLink').href = '/order/' + encodeURIComponent(data.pickupCode);
+          document.getElementById('trackLink').href = '/order/' + encodeURIComponent(first.pickupCode);
           document.getElementById('builderView').classList.add('hidden');
           document.getElementById('mobileBar').classList.add('hidden');
           document.getElementById('successView').classList.remove('hidden');
           window.scrollTo({ top: 0, behavior: 'smooth' });
-        };
-
-        xhr.onerror = function () {
+        }).catch(function (err) {
           setBusy(false);
           pw.classList.add('hidden');
-          showFeedback('Could not reach the shop phone. Stay connected to the shop Wi-Fi/Hotspot.', 'err');
-        };
-
-        xhr.send(state.file);
+          showFeedback((err && err.message) || 'Upload failed. Please try again.', 'err');
+        });
       }
 
       document.querySelectorAll('.send-trigger').forEach(function (btn) {
@@ -1054,15 +1137,14 @@ object CustomerPortalHtml {
 
       document.getElementById('copyCodeBtn').addEventListener('click', function () {
         var code = document.getElementById('pickupCode').textContent;
-        if (navigator.clipboard) navigator.clipboard.writeText(code).then(function () { toast('Copied #' + code); });
+        if (navigator.clipboard) navigator.clipboard.writeText(code).then(function () { toast('Copied ' + code); });
         else toast('Code: ' + code);
       });
 
       document.getElementById('anotherBtn').addEventListener('click', function () {
-        state.file = null;
+        state.files = [];
         fileInput.value = '';
-        preview.classList.add('hidden');
-        dropzone.classList.remove('hidden');
+        renderFileList();
         document.getElementById('note').value = '';
         document.getElementById('successView').classList.add('hidden');
         document.getElementById('builderView').classList.remove('hidden');

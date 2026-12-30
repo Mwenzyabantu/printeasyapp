@@ -1,0 +1,41 @@
+name: Build Windows Installer (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "desktop/**"
+      - ".github/workflows/build-windows-exe.yml"
+
+jobs:
+  build-windows-exe:
+    name: Build PrintEasy Windows .exe & .msi
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Build installable Windows .exe
+        working-directory: desktop
+        run: gradle packageExe --no-daemon --console=plain
+
+      - name: Upload PrintEasy Windows .exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrintEasy-Windows-Exe
+          path: desktop/build/compose/binaries/main/exe/*.exe
+          if-no-files-found: error
+          retention-days: 30

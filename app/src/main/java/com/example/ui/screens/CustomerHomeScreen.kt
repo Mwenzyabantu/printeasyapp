@@ -37,7 +37,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AddBusiness
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -47,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +81,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import com.example.data.OrderEntity
 import com.example.domain.DeliveryMethod
@@ -94,6 +100,22 @@ import com.example.ui.components.CustomerPrintOrderDialog
 import com.example.ui.components.QrScannerDialog
 import com.example.viewmodel.ShopOwnerState
 import com.google.firebase.auth.FirebaseAuth
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import com.example.data.OrderMessageEntity
+import androidx.compose.material.icons.rounded.SupportAgent
+import com.example.firebase.AiCopilotManager
+import com.example.firebase.AiRoleScope
+import com.example.firebase.CustomerAiContext
+import com.example.firebase.CustomerPrintAiEngine
+import com.example.firebase.PlatformCloudRepository
+import com.example.ui.components.CopilotMiniBanner
+import com.example.ui.components.CustomerOrderDetailDialog
+import com.example.ui.components.FounderFeedbackSheet
+import com.example.ui.components.OrderChatDialog
+import com.example.ui.components.RoleAiAssistantSheet
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -129,9 +151,19 @@ fun CustomerHomeScreen(
         deliveryAddress: String,
         paymentMethod: String,
         note: String,
-        pickedUri: Uri?,
-        onCreated: (OrderEntity) -> Unit,
+        pickedUris: List<Uri>,
+        colorMode: String,
+        onCreated: (List<OrderEntity>) -> Unit,
     ) -> Unit,
+    onFindRemoteOrderByCode: suspend (shopIds: List<String>, pickupCode: String) -> OrderEntity?,
+    onFetchCustomerRemoteOrders: suspend (shopIds: List<String>) -> List<OrderEntity> = { emptyList() },
+    onObserveOrderMessages: (String) -> Flow<List<OrderMessageEntity>>,
+    onListenOrderMessagesSynced: (OrderEntity) -> com.google.firebase.firestore.ListenerRegistration? = { null },
+    onSyncLanOrderMessages: suspend (OrderEntity, String) -> Unit = { _, _ -> },
+    onSendOrderMessage: (orderId: String, text: String, senderName: String, shopPublicId: String, lanUrl: String) -> Unit = { _, _, _, _, _ -> },
+    onCancelOrder: (orderId: String, shopPublicId: String, lanUrl: String, onDone: (Boolean) -> Unit) -> Unit = { _, _, _, _ -> },
+    customerAi: CustomerPrintAiEngine? = null,
+    platformCloud: PlatformCloudRepository? = null,
     onSwitchToShopOwner: (startBusinessSetup: Boolean) -> Unit,
     onSignOut: () -> Unit,
 ) {
@@ -145,13 +177,43 @@ fun CustomerHomeScreen(
             ?: "there"
     }
 
+    var savedRouteName by rememberSaveable { mutableStateOf("Dashboard") }
+    var savedDetailShopId by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedDetailDistance by rememberSaveable { mutableDoubleStateOf(-1.0) }
     var backStack by remember { mutableStateOf<List<CustomerRoute>>(listOf(CustomerRoute.Dashboard)) }
     val currentRoute = backStack.last()
-    val pushRoute: (CustomerRoute) -> Unit = { route -> backStack = backStack + route }
-    val popRoute: () -> Unit = { if (backStack.size > 1) backStack = backStack.dropLast(1) }
+    val syncRouteState: (CustomerRoute) -> Unit = { r ->
+        when (r) {
+            CustomerRoute.Dashboard -> { savedRouteName = "Dashboard"; savedDetailShopId = null }
+            CustomerRoute.FindChooser -> { savedRouteName = "FindChooser"; savedDetailShopId = null }
+            CustomerRoute.NearMe -> { savedRouteName = "NearMe"; savedDetailShopId = null }
+            CustomerRoute.NearPlace -> { savedRouteName = "NearPlace"; savedDetailShopId = null }
+            CustomerRoute.SearchName -> { savedRouteName = "SearchName"; savedDetailShopId = null }
+            CustomerRoute.MapBrowse -> { savedRouteName = "MapBrowse"; savedDetailShopId = null }
+            CustomerRoute.LocatePlaceMap -> { savedRouteName = "LocatePlaceMap"; savedDetailShopId = null }
+            is CustomerRoute.ShopDetail -> {
+                savedRouteName = "ShopDetail"
+                savedDetailShopId = r.shop.id
+                savedDetailDistance = r.distanceKm ?: -1.0
+            }
+        }
+    }
+    val pushRoute: (CustomerRoute) -> Unit = { route ->
+        backStack = backStack + route
+        syncRouteState(route)
+    }
+    val popRoute: () -> Unit = {
+        if (backStack.size > 1) {
+            backStack = backStack.dropLast(1)
+            syncRouteState(backStack.last())
+        }
+    }
 
     var cloudShops by remember { mutableStateOf<List<PublicShopDirectoryItem>>(emptyList()) }
     var loadingShops by remember { mutableStateOf(false) }
+    var showCustomerAi by remember { mutableStateOf(false) }
+    var showFeedbackSheet by remember { mutableStateOf(false) }
+    var showFilesDialog by remember { mutableStateOf(false) }
     var reviewSummaries by remember { mutableStateOf<Map<String, ShopRatingSummary>>(emptyMap()) }
 
     var anchorLat by rememberSaveable { mutableDoubleStateOf(state.shop?.latitude ?: -12.8024) }
@@ -171,11 +233,16 @@ fun CustomerHomeScreen(
     var showTrackDialog by remember { mutableStateOf(false) }
     var trackInput by rememberSaveable { mutableStateOf("") }
     var trackSearched by rememberSaveable { mutableStateOf<String?>(null) }
+    var trackRemoteResult by remember { mutableStateOf<OrderEntity?>(null) }
+    var trackSearchingRemote by remember { mutableStateOf(false) }
 
     var checkingPrintConnection by remember { mutableStateOf(false) }
     var printOrderShop by remember { mutableStateOf<PublicShopDirectoryItem?>(null) }
     var submittingOrder by remember { mutableStateOf(false) }
     var activeRouteInfo by remember { mutableStateOf<RouteInfo?>(null) }
+    var detailOrder by remember { mutableStateOf<OrderEntity?>(null) }
+    var chatOrder by remember { mutableStateOf<OrderEntity?>(null) }
+    var detailLanReachable by remember { mutableStateOf(false) }
 
     val notify: (String) -> Unit = { msg ->
         scope.launch {
@@ -195,6 +262,10 @@ fun CustomerHomeScreen(
                     onFetchShopReviews(shop.id).onSuccess { nextSummaries[shop.id] = it }
                 }
                 reviewSummaries = nextSummaries
+                // Sync the signed-in customer's remote orders across devices
+                if (list.isNotEmpty()) {
+                    launch { onFetchCustomerRemoteOrders(list.map { it.id }) }
+                }
             }.onFailure { err ->
                 notify(err.localizedMessage ?: "Could not load print shops.")
             }
@@ -202,17 +273,39 @@ fun CustomerHomeScreen(
         }
     }
 
-    LaunchedEffect(Unit) { refreshShops() }
-
-    val allShops = remember(cloudShops, state.shop) {
-        val byCode = linkedMapOf<String, PublicShopDirectoryItem>()
-        cloudShops.forEach { if (it.name.isNotBlank()) byCode[it.shopCode.ifBlank { it.id }] = it }
-        val local = state.shop?.takeIf { it.onboardingCompleted }
-        if (local != null) {
-            val key = local.shopCode.ifBlank { local.id }
-            if (key !in byCode) byCode[key] = PublicShopDirectoryItem.fromEntity(local)
+    LaunchedEffect(Unit) {
+        refreshShops()
+        // Restore route across theme/config changes
+        if (backStack.size == 1 && savedRouteName != "Dashboard") {
+            val restored: CustomerRoute? = when (savedRouteName) {
+                "FindChooser" -> CustomerRoute.FindChooser
+                "NearMe" -> CustomerRoute.NearMe
+                "NearPlace" -> CustomerRoute.NearPlace
+                "SearchName" -> CustomerRoute.SearchName
+                "MapBrowse" -> CustomerRoute.MapBrowse
+                "LocatePlaceMap" -> CustomerRoute.LocatePlaceMap
+                else -> null
+            }
+            if (restored != null) backStack = listOf(CustomerRoute.Dashboard, restored)
         }
-        byCode.values.toList()
+    }
+
+    val allShops = remember(cloudShops) {
+        cloudShops
+            .filter { it.name.isNotBlank() && it.isVisibleToCustomers() }
+            .distinctBy { it.shopCode.ifBlank { it.id } }
+    }
+
+    LaunchedEffect(allShops, savedRouteName, savedDetailShopId) {
+        if (savedRouteName == "ShopDetail" && !savedDetailShopId.isNullOrBlank() && currentRoute !is CustomerRoute.ShopDetail) {
+            val found = allShops.firstOrNull { it.id == savedDetailShopId }
+            if (found != null) {
+                backStack = listOf(
+                    CustomerRoute.Dashboard,
+                    CustomerRoute.ShopDetail(found, savedDetailDistance.takeIf { it >= 0.0 }),
+                )
+            }
+        }
     }
 
     val distanceSortedShops = remember(allShops, anchorLat, anchorLng) {
@@ -322,6 +415,29 @@ fun CustomerHomeScreen(
     }
 
     val isLanLive = state.server.status == ServerStatus.ONLINE
+
+    // Continuously check LAN availability while viewing a shop so customers seamlessly
+    // switch to zero-data Shop Wi-Fi as soon as they step inside the shop.
+    val activeDetailShop = (currentRoute as? CustomerRoute.ShopDetail)?.shop
+    LaunchedEffect(activeDetailShop?.id, activeDetailShop?.lanServerUrl, isLanLive, state.serverUrl) {
+        if (activeDetailShop == null) {
+            detailLanReachable = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            val localCode = state.shop?.shopCode
+            val candidateLanUrl = if (
+                isLanLive && !localCode.isNullOrBlank() && activeDetailShop.shopCode.equals(localCode, ignoreCase = true)
+            ) {
+                state.serverUrl
+            } else {
+                activeDetailShop.lanServerUrl
+            }
+            detailLanReachable = candidateLanUrl.isNotBlank() && RouteService.isLanServerReachable(candidateLanUrl)
+            delay(12_000L)
+        }
+    }
+
     val handlePrintWithShop: (PublicShopDirectoryItem) -> Unit = { shop ->
         if (!checkingPrintConnection) {
             scope.launch {
@@ -397,7 +513,7 @@ fun CustomerHomeScreen(
             defaultCustomerName = user?.displayName?.trim().takeUnless { it.isNullOrBlank() } ?: firstName,
             submitting = submittingOrder,
             onDismiss = { if (!submittingOrder) printOrderShop = null },
-            onSubmit = { customerName, fileName, bwPages, colorPages, copies, finishing, deliveryMethod, deliveryAddress, paymentMethod, note, pickedUri ->
+            onSubmit = { customerName, fileName, bwPages, colorPages, copies, finishing, deliveryMethod, deliveryAddress, paymentMethod, note, pickedUris, colorMode ->
                 submittingOrder = true
                 onSubmitCustomerOrder(
                     targetShop,
@@ -411,25 +527,33 @@ fun CustomerHomeScreen(
                     deliveryAddress,
                     paymentMethod,
                     note,
-                    pickedUri,
-                ) { created ->
+                    pickedUris,
+                    colorMode,
+                ) { createdList ->
                     submittingOrder = false
                     printOrderShop = null
-                    notify("Order sent! Pickup code: ${created.pickupCode}")
+                    if (createdList.size == 1) {
+                        notify("Order sent! Pickup code: #${createdList.first().pickupCode}")
+                    } else if (createdList.isNotEmpty()) {
+                        val codes = createdList.joinToString(", ") { "#${it.pickupCode}" }
+                        notify("Sent ${createdList.size} documents! Codes: $codes")
+                    }
                 }
             },
         )
     }
 
     if (showTrackDialog) {
-        val matched = remember(trackSearched, state.orders) {
+        val localMatched = remember(trackSearched, state.orders) {
             val code = trackSearched?.trim().orEmpty()
             if (code.isEmpty()) null else state.orders.firstOrNull { it.pickupCode.equals(code, ignoreCase = true) }
         }
+        val matched = localMatched ?: trackRemoteResult
         AlertDialog(
             onDismissRequest = {
                 showTrackDialog = false
                 trackSearched = null
+                trackRemoteResult = null
             },
             title = { Text("Track Order") },
             text = {
@@ -442,17 +566,34 @@ fun CustomerHomeScreen(
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         modifier = Modifier.fillMaxWidth().testTag("track_code_dialog_input"),
                     )
-                    if (!trackSearched.isNullOrBlank()) {
+                    if (trackSearchingRemote) {
+                        Text(
+                            text = "Checking online orders…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (!trackSearched.isNullOrBlank()) {
                         if (matched != null) {
                             val st = OrderStatus.fromKey(matched.status)
                             Text(
-                                text = "${matched.fileName}\nStatus: ${st.label}\nTotal: K${String.format(Locale.US, "%.2f", matched.total)}" +
+                                text = "${matched.fileName}\nShop: ${matched.shopName}\nStatus: ${st.label}\nTotal: K${String.format(Locale.US, "%.2f", matched.total)}" +
                                     if (matched.folderTag.isNotBlank()) "\nShelf: ${matched.folderTag}" else "",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            TextButton(
+                                onClick = {
+                                    showTrackDialog = false
+                                    trackSearched = null
+                                    trackRemoteResult = null
+                                    detailOrder = matched
+                                },
+                                modifier = Modifier.height(48.dp),
+                            ) {
+                                Text("Open Order & Chat")
+                            }
                         } else {
                             Text(
-                                text = "No order with code \"$trackSearched\" found on this device.",
+                                text = "No order with code \"$trackSearched\" found locally or under your online orders.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -461,16 +602,208 @@ fun CustomerHomeScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { trackSearched = trackInput.trim() }) {
+                Button(
+                    enabled = !trackSearchingRemote,
+                    onClick = {
+                        val code = trackInput.trim()
+                        trackSearched = code
+                        trackRemoteResult = null
+                        val hasLocal = code.isNotEmpty() && state.orders.any { it.pickupCode.equals(code, ignoreCase = true) }
+                        if (code.isNotEmpty() && !hasLocal) {
+                            scope.launch {
+                                trackSearchingRemote = true
+                                trackRemoteResult = onFindRemoteOrderByCode(allShops.map { it.id }, code)
+                                trackSearchingRemote = false
+                            }
+                        }
+                    },
+                ) {
                     Text("Check")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTrackDialog = false; trackSearched = null }) {
+                TextButton(
+                    onClick = {
+                        showTrackDialog = false
+                        trackSearched = null
+                        trackRemoteResult = null
+                    },
+                ) {
                     Text("Close")
                 }
             },
         )
+    }
+
+    detailOrder?.let { target ->
+        val freshOrder = state.orders.firstOrNull { it.id == target.id } ?: target
+        val msgCount = state.messageCounts[freshOrder.id] ?: 0
+        val matchedShop = allShops.firstOrNull {
+            it.id == freshOrder.shopId || it.name.equals(freshOrder.shopName, ignoreCase = true)
+        }
+        val lanCandidate = if (
+            isLanLive && matchedShop != null && matchedShop.shopCode.equals(state.shop?.shopCode, ignoreCase = true)
+        ) state.serverUrl else matchedShop?.lanServerUrl.orEmpty()
+
+        CustomerOrderDetailDialog(
+            order = freshOrder,
+            messageCount = msgCount,
+            onDismiss = { detailOrder = null },
+            onOpenChat = {
+                detailOrder = null
+                chatOrder = freshOrder
+            },
+            onOpenShop = {
+                detailOrder = null
+                if (matchedShop != null) {
+                    val dist = PlaceGeocoder.haversineKm(anchorLat, anchorLng, matchedShop.latitude, matchedShop.longitude)
+                    pushRoute(CustomerRoute.ShopDetail(matchedShop, dist))
+                } else {
+                    pushRoute(CustomerRoute.FindChooser)
+                }
+            },
+            onCancelOrder = {
+                val targetShopId = matchedShop?.id ?: freshOrder.shopId
+                onCancelOrder(freshOrder.id, targetShopId, lanCandidate) { ok ->
+                    detailOrder = null
+                    notify(if (ok) "Order #${freshOrder.pickupCode} cancelled." else "Could not cancel order (shop may already be printing).")
+                }
+            },
+            onRaiseDispute = if (platformCloud != null) {
+                { reason ->
+                    scope.launch {
+                        platformCloud.createDispute(
+                            orderId = freshOrder.id,
+                            shopId = matchedShop?.id ?: freshOrder.shopId,
+                            shopName = freshOrder.shopName.ifBlank { matchedShop?.name.orEmpty() },
+                            pickupCode = freshOrder.pickupCode,
+                            raisedByRole = "customer",
+                            reason = reason,
+                            orderTotal = freshOrder.total,
+                        ).onSuccess {
+                            notify("Dispute submitted to Founder for review.")
+                            detailOrder = null
+                        }.onFailure {
+                            notify("Could not submit dispute: ${it.message}")
+                        }
+                    }
+                }
+            } else null,
+        )
+    }
+
+    chatOrder?.let { target ->
+        val messages by onObserveOrderMessages(target.id).collectAsState(initial = emptyList())
+        val matchedShop = allShops.firstOrNull {
+            it.id == target.shopId || it.name.equals(target.shopName, ignoreCase = true)
+        }
+        val lanCandidate = if (
+            isLanLive && matchedShop != null && matchedShop.shopCode.equals(state.shop?.shopCode, ignoreCase = true)
+        ) state.serverUrl else matchedShop?.lanServerUrl.orEmpty()
+        var chatLanActive by remember(target.id, lanCandidate) { mutableStateOf(false) }
+
+        DisposableEffect(target.id) {
+            val reg = onListenOrderMessagesSynced(target)
+            onDispose { reg?.remove() }
+        }
+        LaunchedEffect(target.id, lanCandidate) {
+            if (lanCandidate.isNotBlank() && target.source == "lan") {
+                while (true) {
+                    val reachable = RouteService.isLanServerReachable(lanCandidate)
+                    chatLanActive = reachable
+                    if (reachable) onSyncLanOrderMessages(target, lanCandidate)
+                    delay(3_000L)
+                }
+            }
+        }
+        val customerDisplayName = user?.displayName?.trim().takeUnless { it.isNullOrBlank() } ?: firstName
+        OrderChatDialog(
+            order = target,
+            messages = messages,
+            senderRole = "customer",
+            senderName = customerDisplayName,
+            connectionLabel = if (chatLanActive) "Shop Wi-Fi" else if (target.source in listOf("online", "web")) "Live Online" else "",
+            onDismiss = { chatOrder = null },
+            onSendMessage = { text ->
+                onSendOrderMessage(
+                    target.id,
+                    text,
+                    customerDisplayName,
+                    matchedShop?.id ?: target.shopId,
+                    if (chatLanActive) lanCandidate else "",
+                )
+            },
+        )
+    }
+
+    if (showCustomerAi && customerAi != null) {
+        val selectedShop = (currentRoute as? CustomerRoute.ShopDetail)?.shop?.name.orEmpty()
+        RoleAiAssistantSheet(
+            role = AiRoleScope.CUSTOMER,
+            onAsk = { q ->
+                customerAi.ask(
+                    CustomerAiContext(
+                        publicShops = cloudShops,
+                        myOrders = state.orders,
+                        selectedShopName = selectedShop,
+                    ),
+                    q,
+                )
+            },
+            onDismiss = { showCustomerAi = false },
+        )
+    }
+
+    if (showFeedbackSheet && platformCloud != null) {
+        FounderFeedbackSheet(
+            senderRole = "customer",
+            config = state.cloudConfig,
+            platformCloud = platformCloud,
+            onDismiss = { showFeedbackSheet = false },
+            onToast = notify,
+        )
+    }
+
+    if (showFilesDialog) {
+        Dialog(
+            onDismissRequest = { showFilesDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("My Documents", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Preview, print, share, or track files", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { showFilesDialog = false }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close files")
+                        }
+                    }
+                    HorizontalDivider()
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        FileManagerScreen(
+                            orders = state.orders,
+                            bwRate = 1.5,
+                            colorRate = 5.0,
+                            allowDesktopSync = false,
+                            onSendToCopilot = if (customerAi != null) ({
+                                showFilesDialog = false
+                                showCustomerAi = true
+                            }) else null,
+                            onMessage = notify,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -486,18 +819,11 @@ fun CustomerHomeScreen(
                     onFindShop = { pushRoute(CustomerRoute.FindChooser) },
                     onScanQr = { showQrScanner = true },
                     onTrackOrder = { showTrackDialog = true },
-                    onOpenOrderShop = { order ->
-                        val matched = allShops.firstOrNull {
-                            it.id == order.shopId || it.name.equals(order.shopName, ignoreCase = true)
-                        }
-                        if (matched != null) {
-                            val dist = PlaceGeocoder.haversineKm(anchorLat, anchorLng, matched.latitude, matched.longitude)
-                            pushRoute(CustomerRoute.ShopDetail(matched, dist))
-                        } else {
-                            pushRoute(CustomerRoute.FindChooser)
-                        }
-                    },
+                    onOpenOrderShop = { order -> detailOrder = order },
                     onOpenBusinessAccount = { onSwitchToShopOwner(true) },
+                    onOpenFiles = { showFilesDialog = true },
+                    onOpenAiHelper = if (customerAi != null) ({ showCustomerAi = true }) else null,
+                    onOpenFeedback = if (platformCloud != null) ({ showFeedbackSheet = true }) else null,
                     onSignOut = onSignOut,
                 )
 
@@ -681,6 +1007,7 @@ fun CustomerHomeScreen(
                         routeInfo = activeRouteInfo,
                         hasOrderedFromShop = hasOrderedFromShop,
                         checkingPrintConnection = checkingPrintConnection,
+                        lanReachable = detailLanReachable,
                         onBack = popRoute,
                         onPrintWithShop = handlePrintWithShop,
                         onFetchReviews = onFetchShopReviews,
@@ -692,6 +1019,24 @@ fun CustomerHomeScreen(
                     )
                 }
             }
+        }
+
+        // Minimized PrintEasy Copilot banner (stays live while browsing shops/orders)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 56.dp),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            CopilotMiniBanner(
+                role = AiRoleScope.CUSTOMER,
+                darkTheme = false,
+                onExpand = {
+                    AiCopilotManager.open(context, AiRoleScope.CUSTOMER)
+                    showCustomerAi = true
+                },
+                onDismissBanner = { AiCopilotManager.close(context, AiRoleScope.CUSTOMER) },
+            )
         }
 
         // Shared snackbar overlay across all customer screens
@@ -716,6 +1061,9 @@ private fun CustomerDashboardScreen(
     onTrackOrder: () -> Unit,
     onOpenOrderShop: (OrderEntity) -> Unit,
     onOpenBusinessAccount: () -> Unit,
+    onOpenFiles: () -> Unit = {},
+    onOpenAiHelper: (() -> Unit)? = null,
+    onOpenFeedback: (() -> Unit)? = null,
     onSignOut: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -756,6 +1104,28 @@ private fun CustomerDashboardScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onOpenFiles,
+                        modifier = Modifier.testTag("customer_files_button"),
+                    ) {
+                        Icon(Icons.Rounded.Folder, contentDescription = "My Files")
+                    }
+                    if (onOpenFeedback != null) {
+                        IconButton(
+                            onClick = onOpenFeedback,
+                            modifier = Modifier.testTag("customer_feedback_button"),
+                        ) {
+                            Icon(Icons.Rounded.SupportAgent, contentDescription = "Message Founder Support")
+                        }
+                    }
+                    if (onOpenAiHelper != null) {
+                        IconButton(
+                            onClick = onOpenAiHelper,
+                            modifier = Modifier.testTag("customer_ai_button"),
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = "PrintEasy Copilot", tint = cs.primary)
+                        }
+                    }
                     IconButton(
                         onClick = onSignOut,
                         modifier = Modifier.testTag("customer_sign_out_button"),
@@ -908,8 +1278,13 @@ private fun CustomerDashboardScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    val sourceBadge = when (order.source) {
+                                        "lan" -> "Wi-Fi"
+                                        "online", "web" -> "Online"
+                                        else -> "Counter"
+                                    }
                                     Text(
-                                        text = "${order.shopName.ifBlank { "Print Shop" }} · ${fmt.format(Date(order.createdAtMillis))}",
+                                        text = "${order.shopName.ifBlank { "Print Shop" }} · $sourceBadge · ${fmt.format(Date(order.createdAtMillis))}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant,
                                         maxLines = 1,

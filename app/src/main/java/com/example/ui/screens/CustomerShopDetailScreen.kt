@@ -82,6 +82,7 @@ import com.example.firebase.PublicShopDirectoryItem
 import com.example.firebase.RouteInfo
 import com.example.firebase.RouteService
 import com.example.firebase.ShopRatingSummary
+import com.example.ui.components.CustomerShopMap
 import com.example.ui.components.ShopLogoAvatar
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
@@ -103,6 +104,7 @@ fun CustomerShopDetailScreen(
     routeInfo: RouteInfo?,
     hasOrderedFromShop: Boolean,
     checkingPrintConnection: Boolean,
+    lanReachable: Boolean = false,
     onBack: () -> Unit,
     onPrintWithShop: (PublicShopDirectoryItem) -> Unit,
     onFetchReviews: suspend (String) -> Result<ShopRatingSummary>,
@@ -143,10 +145,10 @@ fun CustomerShopDetailScreen(
                 val def = CapabilityCatalog.defForKey(setting.key)
                 val label = def?.label ?: setting.key.replace('_', ' ')
                     .replaceFirstChar { it.uppercase() }
-                val priceLabel = if (setting.askForQuote) {
-                    "Ask for quote"
-                } else {
-                    "K${String.format(Locale.US, "%.2f", setting.price)} ${setting.unit}"
+                val priceLabel = when {
+                    setting.askForQuote -> "Ask for quote"
+                    setting.isFree -> "Free"
+                    else -> "K${String.format(Locale.US, "%.2f", setting.price)} ${setting.unit}"
                 }
                 rows.add(ShopRateRow(title = label, value = priceLabel))
             }
@@ -154,10 +156,10 @@ fun CustomerShopDetailScreen(
         if (shop.customCapabilitiesJson.isNotBlank()) {
             val custom = CapabilityCatalog.customFromJson(shop.customCapabilitiesJson)
             custom.forEach { c ->
-                val priceLabel = if (c.askForQuote) {
-                    "Ask for quote"
-                } else {
-                    "K${String.format(Locale.US, "%.2f", c.price)} ${c.unit}"
+                val priceLabel = when {
+                    c.askForQuote -> "Ask for quote"
+                    c.isFree -> "Free"
+                    else -> "K${String.format(Locale.US, "%.2f", c.price)} ${c.unit}"
                 }
                 rows.add(ShopRateRow(title = c.name, value = priceLabel, subtitle = c.category))
             }
@@ -245,27 +247,49 @@ fun CustomerShopDetailScreen(
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Button(
-                        onClick = { onPrintWithShop(shop) },
-                        enabled = !checkingPrintConnection,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 560.dp)
-                            .height(54.dp)
-                            .testTag("print_with_shop_button"),
+                    Column(
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.Start,
                     ) {
-                        if (checkingPrintConnection) {
-                            CircularProgressIndicator(color = cs.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text("Checking shop Wi-Fi…")
-                        } else {
-                            Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { onPrintWithShop(shop) },
+                            enabled = !checkingPrintConnection,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .testTag("print_with_shop_button"),
+                        ) {
+                            if (checkingPrintConnection) {
+                                CircularProgressIndicator(color = cs.onPrimary, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text("Checking shop Wi-Fi…")
+                            } else {
+                                Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (lanReachable) "Print on Shop Wi-Fi (0 data)" else "Make an Order",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(start = 2.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (lanReachable) Color(0xFF16A34A) else cs.primary),
+                            )
                             Text(
-                                text = "Print with ${shop.name}",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
+                                text = if (lanReachable) "Shop Wi-Fi available · 0 mobile data" else "Online Mode · live sync & chat",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (lanReachable) Color(0xFF166534) else cs.onSurfaceVariant,
                             )
                         }
                     }
@@ -492,6 +516,44 @@ fun CustomerShopDetailScreen(
                                 text = "Print from ${shop.name} first to like, dislike, or review.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                // Inline Shop Location Map Preview
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cs.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Location on Map",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .testTag("shop_detail_inline_map"),
+                        ) {
+                            CustomerShopMap(
+                                shops = listOf(shop),
+                                selectedShopId = shop.id,
+                                centerLat = shop.latitude,
+                                centerLng = shop.longitude,
+                                centerLabel = shop.name,
+                                routePoints = routeInfo?.points.orEmpty(),
+                                compactPreviewMode = true,
+                                onSelectShop = { },
+                                onCenterOnUser = { },
+                                modifier = Modifier.fillMaxSize(),
                             )
                         }
                     }

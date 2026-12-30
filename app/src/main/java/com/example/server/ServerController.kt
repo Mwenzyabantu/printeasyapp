@@ -143,6 +143,38 @@ object ServerController {
             onClientSeen = { clientIp, deviceName ->
                 recordClientSeen(clientIp, deviceName)
             },
+            assetProvider = context?.applicationContext?.let { appCtx ->
+                { assetPath ->
+                    runCatching {
+                        appCtx.assets.open(assetPath).use { it.readBytes() }
+                    }.getOrNull()
+                }
+            },
+            messagesProvider = { orderId ->
+                if (repo == null) emptyList()
+                else runBlocking { repo.getMessagesForOrder(orderId) }
+            },
+            onOrderMessage = { orderId, senderRole, senderName, message, clientIp ->
+                if (repo == null) null
+                else runBlocking {
+                    repo.sendMessage(orderId, senderRole, senderName, message)
+                    recordMessage(
+                        sender = "$senderName ($orderId)",
+                        message = message,
+                        clientIp = clientIp,
+                    )
+                    repo.getMessagesForOrder(orderId).lastOrNull()
+                }
+            },
+            onOrderCancel = { orderId, clientIp ->
+                if (repo == null) false
+                else runBlocking {
+                    val existing = repo.getOrderById(orderId) ?: return@runBlocking false
+                    repo.updateOrderStatus(orderId, OrderStatus.CANCELLED)
+                    recordSystem("Order Cancelled", "#${existing.pickupCode} cancelled by customer ($clientIp)")
+                    true
+                }
+            },
         )
 
         return try {

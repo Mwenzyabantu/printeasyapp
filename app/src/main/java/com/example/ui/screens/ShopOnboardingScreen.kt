@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -749,43 +750,87 @@ fun ShopOnboardingScreen(
                                         color = cs.surface,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            val priceDrafts = remember(existingShop.id) { mutableStateMapOf<String, String>() }
                                             enabledCaps.forEach { cap ->
                                                 val def = CapabilityCatalog.defForKey(cap.key) ?: return@forEach
-                                                Row(
+                                                val draftText = priceDrafts[cap.key] ?: if (cap.price == 0.0) "" else {
+                                                    if (cap.price % 1.0 == 0.0) cap.price.toInt().toString() else cap.price.toString()
+                                                }
+                                                val priceMode = when {
+                                                    cap.askForQuote -> "quote"
+                                                    cap.isFree -> "free"
+                                                    else -> "fixed"
+                                                }
+                                                Column(
                                                     modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(def.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
-                                                        Text(def.defaultUnit, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(def.label, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+                                                            Text(def.defaultUnit, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                                        }
+                                                        if (priceMode == "fixed") {
+                                                            OutlinedTextField(
+                                                                value = draftText,
+                                                                onValueChange = { raw ->
+                                                                    val cleaned = raw.filter { it.isDigit() || it == '.' }
+                                                                    if (cleaned.count { it == '.' } <= 1) {
+                                                                        priceDrafts[cap.key] = cleaned
+                                                                        val p = cleaned.toDoubleOrNull() ?: 0.0
+                                                                        capabilities = capabilities.map {
+                                                                            if (it.key == cap.key) it.copy(price = p.coerceAtLeast(0.0), isFree = false, askForQuote = false) else it
+                                                                        }
+                                                                    }
+                                                                },
+                                                                prefix = { Text("K") },
+                                                                placeholder = { Text("0.00") },
+                                                                singleLine = true,
+                                                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                                modifier = Modifier.width(110.dp),
+                                                            )
+                                                        } else {
+                                                            Text(
+                                                                text = if (priceMode == "free") "Free" else "Quote",
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                                color = cs.primary,
+                                                            )
+                                                        }
                                                     }
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text("Quote", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                                                        Switch(
-                                                            checked = cap.askForQuote,
-                                                            onCheckedChange = { quote ->
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        FilterChip(
+                                                            selected = priceMode == "fixed",
+                                                            onClick = {
                                                                 capabilities = capabilities.map {
-                                                                    if (it.key == cap.key) it.copy(askForQuote = quote) else it
+                                                                    if (it.key == cap.key) it.copy(askForQuote = false, isFree = false) else it
                                                                 }
                                                             },
+                                                            label = { Text("Fixed") },
                                                         )
-                                                    }
-                                                    if (!cap.askForQuote) {
-                                                        OutlinedTextField(
-                                                            value = if (cap.price == 0.0) "" else "%.2f".format(cap.price),
-                                                            onValueChange = { raw ->
-                                                                val p = raw.toDoubleOrNull() ?: 0.0
+                                                        FilterChip(
+                                                            selected = priceMode == "free",
+                                                            onClick = {
+                                                                priceDrafts[cap.key] = "0"
                                                                 capabilities = capabilities.map {
-                                                                    if (it.key == cap.key) it.copy(price = p.coerceAtLeast(0.0)) else it
+                                                                    if (it.key == cap.key) it.copy(price = 0.0, isFree = true, askForQuote = false) else it
                                                                 }
                                                             },
-                                                            prefix = { Text("K") },
-                                                            singleLine = true,
-                                                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                                            modifier = Modifier.width(104.dp),
+                                                            label = { Text("Free") },
+                                                        )
+                                                        FilterChip(
+                                                            selected = priceMode == "quote",
+                                                            onClick = {
+                                                                capabilities = capabilities.map {
+                                                                    if (it.key == cap.key) it.copy(askForQuote = true, isFree = false) else it
+                                                                }
+                                                            },
+                                                            label = { Text("Quote") },
                                                         )
                                                     }
                                                 }

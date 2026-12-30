@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,7 +48,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -101,6 +109,10 @@ fun OrdersQueueScreen(
     viewModel: ShopOwnerViewModel,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    focusOrderId: String? = null,
+    focusOpenFile: Boolean = false,
+    focusHistory: Boolean = false,
+    onFocusConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val statusColors = LocalStatusColors.current
@@ -110,7 +122,39 @@ fun OrdersQueueScreen(
     var folderTarget by remember { mutableStateOf<OrderEntity?>(null) }
     var verifyTarget by remember { mutableStateOf<OrderEntity?>(null) }
     var chatTarget by remember { mutableStateOf<OrderEntity?>(null) }
+    var cancelTarget by remember { mutableStateOf<OrderEntity?>(null) }
+    var previewProofPath by remember { mutableStateOf<String?>(null) }
     var pendingProofOrderId by remember { mutableStateOf<String?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(focusOrderId, focusHistory) {
+        if (focusHistory) {
+            filter = QueueFilter.DONE
+            onFocusConsumed()
+        } else if (!focusOrderId.isNullOrBlank()) {
+            val match = state.orders.firstOrNull {
+                it.id == focusOrderId || it.pickupCode.equals(focusOrderId, ignoreCase = true)
+            }
+            if (match != null) {
+                filter = when (match.status) {
+                    OrderStatus.REQUESTED.key, OrderStatus.QUOTED.key -> QueueFilter.NEW
+                    OrderStatus.PRINTING.key -> QueueFilter.PRINTING
+                    OrderStatus.READY_FOR_PICKUP.key -> QueueFilter.READY
+                    OrderStatus.OUT_FOR_DELIVERY.key -> QueueFilter.DELIVERING
+                    else -> QueueFilter.DONE
+                }
+                if (focusOpenFile && !match.filePath.isNullOrBlank()) {
+                    val ok = NativePrintHelper.printFile(context, match.filePath, match.fileName.ifBlank { "Order_${match.pickupCode}" })
+                    if (!ok) onMessage("Could not open file for #${match.pickupCode}.")
+                } else {
+                    onMessage("Opened order #${match.pickupCode} (${match.customerName.ifBlank { match.fileName }})")
+                }
+            } else {
+                filter = QueueFilter.DONE
+                onMessage("Switched to order history.")
+            }
+            onFocusConsumed()
+        }
+    }
 
     val proofPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -294,6 +338,7 @@ fun OrdersQueueScreen(
                 items(visibleOrders, key = { it.id }) { order ->
                     OrderQueueCard(
                         order = order,
+                        messageCount = state.messageCounts[order.id] ?: 0,
                         isOnlineColor = statusColors.online,
                         onFolderClick = { folderTarget = order },
                         onQuote = { quoteTarget = order },
@@ -310,10 +355,16 @@ fun OrdersQueueScreen(
                             onMessage("Order #${order.pickupCode} dispatched for delivery.")
                         },
                         onVerifyAndComplete = { verifyTarget = order },
+                        onCancelOrder = { cancelTarget = order },
                         onPrintFile = {
                             val path = order.filePath
                             if (path.isNullOrBlank() || !File(path).exists()) {
-                                onMessage("No attached file for this job (manual entry).")
+                                val msg = if (order.source in listOf("online", "web")) {
+                                    "Remote order has no file bytes yet — open Chat or WhatsApp to get the document."
+                                } else {
+                                    "No attached file for this job (manual entry)."
+                                }
+                                onMessage(msg)
                             } else {
                                 val ok = NativePrintHelper.printFile(context, path, "PrintEasy_${order.pickupCode}_${order.fileName}")
                                 onMessage(if (ok) "Sent to Android Print dialog." else "Could not open print preview.")
@@ -323,7 +374,29 @@ fun OrdersQueueScreen(
                             pendingProofOrderId = order.id
                             proofPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
+                        onPreviewProof = { path -> previewProofPath = path },
                         onOpenChat = { chatTarget = order },
+                        onVerifyProof = { verified ->
+                            viewModel.verifyOrderPaymentProof(order, verified) { msg -> onMessage(msg) }
+                        },
+                        onIncrementReprint = {
+                            viewModel.incrementOrderReprint(order.id)
+                            onMessage("Logged reprint #${order.reprintCount + 1} for #${order.pickupCode}")
+                        },
+                        onRaiseDispute = {
+                            viewModel.raiseOrderDispute(
+                                orderId = order.id,
+                                shopId = order.shopId,
+                                shopName = order.shopName,
+                                pickupCode = order.pickupCode,
+                                raisedByRole = "shop",
+                                reason = "Escalated from shop counter queue for #${order.pickupCode} (${order.fileName}).",
+                                orderTotal = order.total,
+                            ) { res ->
+                                res.onSuccess { onMessage("Dispute escalated to Founder.") }
+                                    .onFailure { onMessage("Could not escalate: ${it.message}") }
+                            }
+                        },
                     )
                 }
             }
@@ -338,7 +411,7 @@ fun OrdersQueueScreen(
         ManualOrderDialog(
             shop = state.shop,
             onDismiss = { showManualDialog = false },
-            onCreate = { customer, file, bw, color, copies, finishing, delivery, address, dist, urgency, payment, folder, note, uri ->
+            onCreate = { customer, file, bw, color, copies, finishing, delivery, address, dist, urgency, payment, folder, note, uris ->
                 viewModel.createManualOrder(
                     customerName = customer,
                     fileName = file,
@@ -353,9 +426,16 @@ fun OrdersQueueScreen(
                     paymentMethod = payment,
                     folderTag = folder,
                     note = note,
-                    pickedUri = uri,
-                ) { created ->
-                    onMessage("Added #${created.pickupCode} (${PricingEngine.formatKwacha(created.total)})")
+                    pickedUris = uris,
+                ) { createdList ->
+                    if (createdList.size == 1) {
+                        val created = createdList.first()
+                        onMessage("Added #${created.pickupCode} (${PricingEngine.formatKwacha(created.total)})")
+                    } else if (createdList.isNotEmpty()) {
+                        val total = createdList.sumOf { it.total }
+                        val codes = createdList.joinToString(", ") { "#${it.pickupCode}" }
+                        onMessage("Added ${createdList.size} jobs: $codes (${PricingEngine.formatKwacha(total)})")
+                    }
                 }
             },
         )
@@ -396,13 +476,70 @@ fun OrdersQueueScreen(
 
     chatTarget?.let { order ->
         val messages by viewModel.observeMessages(order.id).collectAsState(initial = emptyList())
+        DisposableEffect(order.id) {
+            val reg = viewModel.listenOrderMessagesSynced(order, isOwnerRole = true)
+            onDispose { reg?.remove() }
+        }
         OrderChatDialog(
             order = order,
             messages = messages,
             senderRole = "shop",
             senderName = state.shop?.name ?: "Shop Counter",
+            connectionLabel = if (order.source in listOf("online", "web")) "Live Online" else if (order.source == "lan") "Shop Wi-Fi" else "",
             onDismiss = { chatTarget = null },
-            onSendMessage = { text -> viewModel.sendMessage(order.id, text) },
+            onSendMessage = { text -> viewModel.sendMessage(order.id, text, senderRole = "shop") },
+        )
+    }
+
+    cancelTarget?.let { order ->
+        AlertDialog(
+            onDismissRequest = { cancelTarget = null },
+            title = { Text("Cancel Order #${order.pickupCode}?") },
+            text = {
+                Text("This marks ${order.fileName} for ${order.customerName} as cancelled" +
+                    if (order.source in listOf("online", "web")) " and notifies them online." else ".")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.cancelOrder(order.id, asCustomer = false) {
+                            onMessage("Order #${order.pickupCode} cancelled.")
+                        }
+                        cancelTarget = null
+                    },
+                ) { Text("Yes, Cancel") }
+            },
+            dismissButton = {
+                TextButton(onClick = { cancelTarget = null }) { Text("Keep") }
+            },
+        )
+    }
+
+    previewProofPath?.let { path ->
+        val bmp = remember(path) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                BitmapFactory.decodeFile(path, opts)
+            }.getOrNull()
+        }
+        AlertDialog(
+            onDismissRequest = { previewProofPath = null },
+            title = { Text("Proof of Print") },
+            text = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Proof of print photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(14.dp)),
+                    )
+                } else {
+                    Text("Proof photo could not be loaded from storage.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { previewProofPath = null }) { Text("Close") }
+            },
         )
     }
 }
@@ -411,6 +548,7 @@ fun OrdersQueueScreen(
 @Composable
 private fun OrderQueueCard(
     order: OrderEntity,
+    messageCount: Int,
     isOnlineColor: Color,
     onFolderClick: () -> Unit,
     onQuote: () -> Unit,
@@ -418,9 +556,14 @@ private fun OrderQueueCard(
     onMarkReady: () -> Unit,
     onDispatchCourier: () -> Unit,
     onVerifyAndComplete: () -> Unit,
+    onCancelOrder: () -> Unit,
     onPrintFile: () -> Unit,
     onAttachProof: () -> Unit,
+    onPreviewProof: (String) -> Unit,
     onOpenChat: () -> Unit,
+    onVerifyProof: (Boolean) -> Unit = {},
+    onIncrementReprint: () -> Unit = {},
+    onRaiseDispute: () -> Unit = {},
 ) {
     val statusColors = LocalStatusColors.current
     val status = OrderStatus.fromKey(order.status)
@@ -574,23 +717,80 @@ private fun OrderQueueCard(
                         )
                     }
                 }
-                if (!order.proofImagePath.isNullOrBlank()) {
+                val proofPath = order.proofImagePath
+                if (!proofPath.isNullOrBlank()) {
+                    val thumb = remember(proofPath) {
+                        runCatching {
+                            val opts = BitmapFactory.Options().apply { inSampleSize = 6 }
+                            BitmapFactory.decodeFile(proofPath, opts)
+                        }.getOrNull()
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onPreviewProof(proofPath) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Verified,
-                            contentDescription = "Proof photo attached",
-                            tint = isOnlineColor,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = "View proof photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Verified,
+                                contentDescription = "Proof photo attached",
+                                tint = isOnlineColor,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                         Text(
                             text = "Proof attached",
                             style = MaterialTheme.typography.labelSmall,
                             color = isOnlineColor,
                         )
                     }
+                }
+                if (order.paymentProofRef.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (order.paymentProofStatus == "verified") statusColors.onlineContainer else statusColors.warningContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "MoMo/Airtel Ref: ${order.paymentProofRef} (${order.paymentProofStatus.uppercase()})",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (order.paymentProofStatus == "verified") statusColors.onOnlineContainer else statusColors.onWarningContainer,
+                            )
+                            if (order.paymentProofStatus == "submitted") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onVerifyProof(true) },
+                                        modifier = Modifier.weight(1f).height(40.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) { Text("Verify & Paid", style = MaterialTheme.typography.labelSmall) }
+                                    OutlinedButton(
+                                        onClick = { onVerifyProof(false) },
+                                        modifier = Modifier.weight(1f).height(40.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) { Text("Reject", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (order.reprintCount > 0) {
+                    Text(
+                        text = "Reprints logged: ${order.reprintCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
 
@@ -623,13 +823,48 @@ private fun OrderQueueCard(
                 }
                 OutlinedButton(
                     onClick = onOpenChat,
-                    modifier = Modifier.height(48.dp),
+                    modifier = Modifier.height(48.dp).testTag("owner_chat_${order.pickupCode}"),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Chat")
+                    Text(if (messageCount > 0) "Chat ($messageCount)" else "Chat")
+                }
+                if (status == OrderStatus.REQUESTED || status == OrderStatus.QUOTED) {
+                    OutlinedButton(
+                        onClick = onCancelOrder,
+                        modifier = Modifier.height(48.dp).testTag("owner_cancel_${order.pickupCode}"),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Cancel,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Cancel", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onIncrementReprint,
+                    modifier = Modifier.height(48.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    Text("+1 Reprint")
+                }
+                if (status != OrderStatus.CANCELLED) {
+                    OutlinedButton(
+                        onClick = onRaiseDispute,
+                        modifier = Modifier.height(48.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Text("Dispute")
+                    }
                 }
             }
 

@@ -289,6 +289,7 @@ data class CapabilitySetting(
     val enabled: Boolean,
     val price: Double,
     val askForQuote: Boolean = false,
+    val isFree: Boolean = false,
     val unit: String = "per job",
 )
 
@@ -300,6 +301,7 @@ data class CustomCapability(
     val unit: String = "per job", // per page | per job | per item | custom quote
     val price: Double = 0.0,
     val askForQuote: Boolean = false,
+    val isFree: Boolean = false,
     val aiVerified: Boolean = false,
     val aiNote: String = "",
 )
@@ -349,6 +351,7 @@ object CapabilityCatalog {
                     put("enabled", s.enabled)
                     put("price", s.price)
                     put("askForQuote", s.askForQuote)
+                    put("isFree", s.isFree)
                     put("unit", s.unit)
                 },
             )
@@ -370,11 +373,12 @@ object CapabilityCatalog {
                     enabled = obj.optBoolean("enabled", false),
                     price = obj.optDouble("price", 0.0).coerceAtLeast(0.0),
                     askForQuote = obj.optBoolean("askForQuote", false),
+                    isFree = obj.optBoolean("isFree", false),
                     unit = obj.optString("unit", defForKey(key)?.defaultUnit ?: "per job"),
                 )
             }
             PRESETS.map { def ->
-                map[def.key] ?: CapabilitySetting(def.key, def.defaultEnabled, def.defaultPrice, false, def.defaultUnit)
+                map[def.key] ?: CapabilitySetting(def.key, def.defaultEnabled, def.defaultPrice, false, false, def.defaultUnit)
             }
         } catch (_: Exception) {
             fallback
@@ -392,6 +396,7 @@ object CapabilityCatalog {
                     put("unit", c.unit)
                     put("price", c.price)
                     put("askForQuote", c.askForQuote)
+                    put("isFree", c.isFree)
                     put("aiVerified", c.aiVerified)
                     put("aiNote", c.aiNote)
                 },
@@ -417,6 +422,7 @@ object CapabilityCatalog {
                             unit = obj.optString("unit", "per job"),
                             price = obj.optDouble("price", 0.0).coerceAtLeast(0.0),
                             askForQuote = obj.optBoolean("askForQuote", false),
+                            isFree = obj.optBoolean("isFree", false),
                             aiVerified = obj.optBoolean("aiVerified", false),
                             aiNote = obj.optString("aiNote", ""),
                         ),

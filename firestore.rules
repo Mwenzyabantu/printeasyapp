@@ -11,6 +11,32 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isPrimaryFounder() {
+      return isSignedIn() &&
+        request.auth.token.email == 'mwenyabantumwenda@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isFounder() {
+      return isPrimaryFounder() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/platform_admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/platform_admins/$(request.auth.uid)).data.active == true
+      );
+    }
+
+    function isShopOwner(shopId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/public_shops/$(shopId)) &&
+        get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isShopStaff(shopId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/public_shops/$(shopId)/staff_members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/public_shops/$(shopId)/staff_members/$(request.auth.uid)).data.active == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
@@ -62,31 +88,31 @@ service cloud.firestore {
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         data.shopCode is string && data.shopCode.size() >= 1 && data.shopCode.size() <= 20 &&
         data.status in ['active', 'paused', 'closed'] &&
-        (!('ownerName' in data) || data.ownerName.size() <= 120) &&
-        (!('description' in data) || data.description.size() <= 600) &&
-        (!('location' in data) || data.location.size() <= 240) &&
-        (!('landmarkDirections' in data) || data.landmarkDirections.size() <= 240) &&
+        isOptString(data, 'ownerName', 120) &&
+        isOptString(data, 'description', 600) &&
+        isOptString(data, 'location', 240) &&
+        isOptString(data, 'landmarkDirections', 240) &&
         isOptString(data, 'logoBase64', 45000) &&
-        (!('email' in data) || data.email.size() <= 160) &&
-        (!('phone' in data) || data.phone.size() <= 40) &&
-        (!('whatsapp' in data) || data.whatsapp.size() <= 40) &&
-        (!('mtnNumber' in data) || data.mtnNumber.size() <= 40) &&
-        (!('airtelNumber' in data) || data.airtelNumber.size() <= 40) &&
-        (!('zamtelNumber' in data) || data.zamtelNumber.size() <= 40) &&
-        (!('openingHours' in data) || data.openingHours.size() <= 240) &&
-        (!('operatingHoursJson' in data) || data.operatingHoursJson.size() <= 4000) &&
-        (!('capabilitiesJson' in data) || data.capabilitiesJson.size() <= 6000) &&
-        (!('customCapabilitiesJson' in data) || data.customCapabilitiesJson.size() <= 8000) &&
-        (!('latitude' in data) || (data.latitude >= -90 && data.latitude <= 90)) &&
-        (!('longitude' in data) || (data.longitude >= -180 && data.longitude <= 180)) &&
-        (!('priceBw' in data) || (data.priceBw >= 0 && data.priceBw <= 10000)) &&
-        (!('priceColor' in data) || (data.priceColor >= 0 && data.priceColor <= 10000)) &&
-        (!('deliveryBaseFee' in data) || (data.deliveryBaseFee >= 0 && data.deliveryBaseFee <= 10000)) &&
-        (!('deliveryFlatFee' in data) || (data.deliveryFlatFee >= 0 && data.deliveryFlatFee <= 10000)) &&
-        (!('deliveryFreeAbove' in data) || (data.deliveryFreeAbove >= 0 && data.deliveryFreeAbove <= 100000)) &&
-        (!('rushStandard' in data) || (data.rushStandard >= 0.5 && data.rushStandard <= 20)) &&
-        (!('rushExpress' in data) || (data.rushExpress >= 0.5 && data.rushExpress <= 20)) &&
-        (!('rushUrgent' in data) || (data.rushUrgent >= 0.5 && data.rushUrgent <= 20));
+        isOptString(data, 'email', 160) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'whatsapp', 40) &&
+        isOptString(data, 'mtnNumber', 40) &&
+        isOptString(data, 'airtelNumber', 40) &&
+        isOptString(data, 'zamtelNumber', 40) &&
+        isOptString(data, 'openingHours', 240) &&
+        isOptString(data, 'operatingHoursJson', 4000) &&
+        isOptString(data, 'capabilitiesJson', 6000) &&
+        isOptString(data, 'customCapabilitiesJson', 8000) &&
+        isOptNumber(data, 'latitude', -90, 90) &&
+        isOptNumber(data, 'longitude', -180, 180) &&
+        isOptNumber(data, 'priceBw', 0, 10000) &&
+        isOptNumber(data, 'priceColor', 0, 10000) &&
+        isOptNumber(data, 'deliveryBaseFee', 0, 10000) &&
+        isOptNumber(data, 'deliveryFlatFee', 0, 10000) &&
+        isOptNumber(data, 'deliveryFreeAbove', 0, 100000) &&
+        isOptNumber(data, 'rushStandard', 0.5, 20) &&
+        isOptNumber(data, 'rushExpress', 0.5, 20) &&
+        isOptNumber(data, 'rushUrgent', 0.5, 20);
     }
 
     function isValidOrder(data) {
@@ -96,6 +122,7 @@ service cloud.firestore {
           'totalPages', 'colorPages', 'bwPages', 'copies', 'finishingSummary',
           'deliveryMethod', 'deliveryAddress', 'total', 'shopPayout',
           'pickupCode', 'folderTag', 'paymentMethod', 'paymentStatus',
+          'urgency', 'paymentProofRef', 'paymentProofStatus', 'reprintCount',
           'createdAt', 'updatedAt'
         ]) &&
         data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
@@ -115,7 +142,11 @@ service cloud.firestore {
         isOptNumber(data, 'shopPayout', 0, 1000000) &&
         isOptString(data, 'folderTag', 40) &&
         isOptString(data, 'paymentMethod', 40) &&
-        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid', 'escrow']);
+        (!('paymentStatus' in data) || data.paymentStatus in ['unpaid', 'paid', 'escrow']) &&
+        (!('urgency' in data) || data.urgency in ['now', 'standard', 'scheduled']) &&
+        isOptString(data, 'paymentProofRef', 120) &&
+        (!('paymentProofStatus' in data) || data.paymentProofStatus in ['none', 'submitted', 'verified', 'rejected']) &&
+        isOptNumber(data, 'reprintCount', 0, 1000);
     }
 
     function isValidExpense(data) {
@@ -139,6 +170,48 @@ service cloud.firestore {
         data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
         data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
         isOptNumber(data, 'recordedAtMillis', 0, 9999999999999);
+    }
+
+    function isValidSupply(data) {
+      return data.keys().hasAll(['localId', 'name', 'category', 'quantity', 'unit', 'lowThreshold', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['localId', 'name', 'category', 'quantity', 'unit', 'lowThreshold', 'unitCostZmw', 'createdAt', 'updatedAt']) &&
+        data.localId is number && data.localId >= 0 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.lowThreshold is number && data.lowThreshold >= 0 && data.lowThreshold <= 1000000 &&
+        isOptNumber(data, 'unitCostZmw', 0, 1000000);
+    }
+
+    function isValidB2bWallet(data) {
+      return data.keys().hasAll(['localId', 'orgName', 'balanceZmw', 'pageCredits', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['localId', 'orgName', 'contactName', 'phone', 'balanceZmw', 'pageCredits', 'note', 'createdAt', 'updatedAt']) &&
+        data.localId is number && data.localId >= 0 &&
+        data.orgName is string && data.orgName.size() >= 1 && data.orgName.size() <= 140 &&
+        isOptString(data, 'contactName', 120) &&
+        isOptString(data, 'phone', 40) &&
+        data.balanceZmw is number && data.balanceZmw >= 0 && data.balanceZmw <= 10000000 &&
+        data.pageCredits is number && data.pageCredits >= 0 && data.pageCredits <= 10000000 &&
+        isOptString(data, 'note', 400);
+    }
+
+    function isValidPreset(data) {
+      return data.keys().hasAll(['label', 'bwPages', 'colorPages', 'copies', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'label', 'bwPages', 'colorPages', 'copies', 'staple', 'binding', 'lamination',
+          'deliveryMethod', 'paymentMethod', 'urgency', 'createdAt', 'updatedAt'
+        ]) &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 100 &&
+        data.bwPages is number && data.bwPages >= 0 && data.bwPages <= 100000 &&
+        data.colorPages is number && data.colorPages >= 0 && data.colorPages <= 100000 &&
+        data.copies is number && data.copies >= 1 && data.copies <= 10000 &&
+        isOptBool(data, 'staple') &&
+        isOptBool(data, 'binding') &&
+        isOptBool(data, 'lamination') &&
+        isOptString(data, 'deliveryMethod', 30) &&
+        isOptString(data, 'paymentMethod', 40) &&
+        isOptString(data, 'urgency', 20);
     }
 
     match /users/{userId}/shops/{shopId} {
@@ -169,6 +242,27 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
     }
 
+    match /users/{userId}/supplies/{supplyId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(supplyId) && isValidSupply(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(supplyId) && isValidSupply(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/b2bWallets/{walletId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(walletId) && isValidB2bWallet(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(walletId) && isValidB2bWallet(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
+    match /users/{userId}/presets/{presetId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(presetId) && isValidPreset(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isOwner(userId) && isValidId(presetId) && isValidPreset(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isOwner(userId);
+    }
+
     function isValidPublicShop(data) {
       return data.keys().hasAll(['ownerUid', 'name', 'shopCode', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
@@ -178,6 +272,7 @@ service cloud.firestore {
           'acceptsCash', 'acceptsMtn', 'acceptsAirtel', 'acceptsZamtel',
           'latitude', 'longitude', 'deliveryAvailable',
           'priceBw', 'priceColor', 'staplePrice', 'bindingPrice', 'laminationPrice', 'holePunchPrice',
+          'isVerified', 'planKey', 'subscriptionStatus', 'subscriptionExpiresAtMillis', 'moderationStatus',
           'createdAt', 'updatedAt'
         ]) &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -201,6 +296,11 @@ service cloud.firestore {
         isOptBool(data, 'acceptsAirtel') &&
         isOptBool(data, 'acceptsZamtel') &&
         isOptBool(data, 'deliveryAvailable') &&
+        isOptBool(data, 'isVerified') &&
+        (!('planKey' in data) || data.planKey in ['trial', 'starter', 'growth', 'pro']) &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['trial', 'active', 'expiring', 'expired']) &&
+        isOptNumber(data, 'subscriptionExpiresAtMillis', 0, 9999999999999) &&
+        (!('moderationStatus' in data) || data.moderationStatus in ['active', 'warned', 'suspended']) &&
         isOptNumber(data, 'latitude', -90, 90) &&
         isOptNumber(data, 'longitude', -180, 180) &&
         isOptNumber(data, 'priceBw', 0, 10000) &&
@@ -209,6 +309,20 @@ service cloud.firestore {
         isOptNumber(data, 'bindingPrice', 0, 10000) &&
         isOptNumber(data, 'laminationPrice', 0, 10000) &&
         isOptNumber(data, 'holePunchPrice', 0, 10000);
+    }
+
+    // Owners cannot self-verify, un-suspend, or extend their own subscription
+    function founderFieldsUnchangedOnCreate(data) {
+      return (!('isVerified' in data) || data.isVerified == false) &&
+        (!('moderationStatus' in data) || data.moderationStatus == 'active') &&
+        (!('planKey' in data) || data.planKey == 'trial') &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus == 'trial');
+    }
+
+    function founderFieldsUnchangedOnUpdate(data, oldData) {
+      return (!data.diff(oldData).affectedKeys().hasAny([
+        'isVerified', 'planKey', 'subscriptionStatus', 'subscriptionExpiresAtMillis', 'moderationStatus'
+      ]));
     }
 
     function isValidShopReview(data) {
@@ -233,6 +347,7 @@ service cloud.firestore {
           'fileName', 'bwPages', 'colorPages', 'copies', 'finishingSummary',
           'deliveryMethod', 'deliveryAddress', 'paymentMethod', 'paymentStatus',
           'note', 'folderTag', 'total', 'pickupCode', 'status', 'source',
+          'urgency', 'paymentProofRef', 'paymentProofStatus', 'reprintCount',
           'createdAt', 'updatedAt'
         ]) &&
         data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
@@ -255,46 +370,316 @@ service cloud.firestore {
         data.total is number && data.total >= 0 && data.total <= 1000000 &&
         data.pickupCode is string && data.pickupCode.size() >= 1 && data.pickupCode.size() <= 16 &&
         data.status in ['requested', 'quoted', 'printing', 'ready_for_pickup', 'out_for_delivery', 'completed', 'disputed', 'cancelled'] &&
-        (!('source' in data) || data.source in ['online', 'web', 'lan', 'manual']);
+        (!('source' in data) || data.source in ['online', 'web', 'lan', 'manual']) &&
+        (!('urgency' in data) || data.urgency in ['now', 'standard', 'scheduled']) &&
+        isOptString(data, 'paymentProofRef', 120) &&
+        (!('paymentProofStatus' in data) || data.paymentProofStatus in ['none', 'submitted', 'verified', 'rejected']) &&
+        isOptNumber(data, 'reprintCount', 0, 1000);
     }
 
+    function isValidOrderMessage(data) {
+      return data.keys().hasAll(['senderUid', 'senderRole', 'senderName', 'message', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'senderRole', 'senderName', 'message', 'source', 'createdAt']) &&
+        data.senderUid is string && data.senderUid == request.auth.uid &&
+        data.senderRole is string && data.senderRole in ['customer', 'shop'] &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 1000 &&
+        (!('source' in data) || data.source in ['android', 'web', 'lan']) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSubscriptionRequest(data) {
+      return data.keys().hasAll([
+          'shopId', 'shopName', 'ownerUid', 'planKey', 'amountZmw',
+          'paymentNetwork', 'transactionRef', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'shopId', 'shopName', 'ownerUid', 'planKey', 'amountZmw',
+          'paymentNetwork', 'transactionRef', 'receiptNote', 'status', 'founderNote',
+          'monthsCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.planKey in ['starter', 'growth', 'pro'] &&
+        data.amountZmw is number && data.amountZmw >= 0 && data.amountZmw <= 100000 &&
+        data.paymentNetwork in ['mtn_momo', 'airtel_money', 'zamtel_money', 'bank_transfer'] &&
+        data.transactionRef is string && data.transactionRef.size() >= 3 && data.transactionRef.size() <= 120 &&
+        isOptString(data, 'receiptNote', 300) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isOptString(data, 'founderNote', 300) &&
+        isOptNumber(data, 'monthsCount', 1, 12);
+    }
+
+    function isValidDispute(data) {
+      return data.keys().hasAll([
+          'orderId', 'shopId', 'shopName', 'raisedByUid', 'raisedByRole',
+          'reason', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'shopId', 'shopName', 'pickupCode', 'raisedByUid', 'raisedByRole',
+          'reason', 'status', 'resolutionNote', 'orderTotal', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+        data.shopId is string && data.shopId.size() >= 1 && data.shopId.size() <= 128 &&
+        data.shopName is string && data.shopName.size() >= 1 && data.shopName.size() <= 120 &&
+        isOptString(data, 'pickupCode', 16) &&
+        data.raisedByUid is string && data.raisedByUid.size() >= 1 && data.raisedByUid.size() <= 128 &&
+        data.raisedByRole in ['customer', 'shop'] &&
+        data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 600 &&
+        data.status in ['open', 'reviewing', 'resolved', 'refunded'] &&
+        isOptString(data, 'resolutionNote', 500) &&
+        isOptNumber(data, 'orderTotal', 0, 1000000);
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['title', 'body', 'audience', 'severity', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'body', 'audience', 'targetShopIds', 'severity', 'active', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 600 &&
+        data.audience in ['all', 'shops', 'customers'] &&
+        (!('targetShopIds' in data) || (data.targetShopIds is list && data.targetShopIds.size() <= 100)) &&
+        data.severity in ['info', 'warning', 'promo'] &&
+        data.active is bool;
+    }
+
+    // Guest browsing enabled for public shop catalog & reviews only (read-only, zero PII)
     match /public_shops/{shopId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if true;
       allow create: if isSignedIn() && isValidId(shopId) && incoming().ownerUid == request.auth.uid &&
-        isValidPublicShop(incoming()) && hasValidTimestampsOnCreate(incoming());
-      allow update: if isSignedIn() && existing().ownerUid == request.auth.uid &&
-        incoming().ownerUid == existing().ownerUid &&
-        isValidPublicShop(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
-      allow delete: if isSignedIn() && existing().ownerUid == request.auth.uid;
+        isValidPublicShop(incoming()) && hasValidTimestampsOnCreate(incoming()) &&
+        (isFounder() || founderFieldsUnchangedOnCreate(incoming()));
+      allow update: if isSignedIn() && isValidPublicShop(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing()) && (
+        (existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid && founderFieldsUnchangedOnUpdate(incoming(), existing())) ||
+        (isFounder() && incoming().ownerUid == existing().ownerUid)
+      );
+      allow delete: if isSignedIn() && (existing().ownerUid == request.auth.uid || isFounder());
 
       match /reviews/{reviewerUid} {
-        allow get, list: if isSignedIn();
+        allow get, list: if true;
         allow create: if isSignedIn() && request.auth.uid == reviewerUid &&
           isValidShopReview(incoming()) && hasValidTimestampsOnCreate(incoming());
         allow update: if isSignedIn() && request.auth.uid == reviewerUid &&
           existing().reviewerUid == request.auth.uid &&
           isValidShopReview(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
-        allow delete: if isSignedIn() && request.auth.uid == reviewerUid;
+        allow delete: if isSignedIn() && (request.auth.uid == reviewerUid || isFounder());
+      }
+
+      match /staff_members/{memberUid} {
+        allow get, list: if isSignedIn() && (
+          request.auth.uid == memberUid ||
+          isShopOwner(shopId) ||
+          isFounder()
+        );
+        allow create, update: if isSignedIn() && (isShopOwner(shopId) || isFounder()) &&
+          incoming().uid == memberUid &&
+          incoming().shopId == shopId &&
+          isOptBool(incoming(), 'active');
+        allow delete: if isSignedIn() && (isShopOwner(shopId) || isFounder());
       }
 
       match /remote_orders/{orderId} {
         allow get, list: if isSignedIn() && (
           resource.data.customerUid == request.auth.uid ||
-          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid
+          isShopOwner(shopId) ||
+          isShopStaff(shopId) ||
+          isFounder()
         );
         allow create: if isSignedIn() && isValidId(orderId) &&
           incoming().customerUid == request.auth.uid &&
           incoming().shopId == shopId &&
           isValidRemoteOrder(incoming()) && hasValidTimestampsOnCreate(incoming());
-        allow update: if isSignedIn() &&
-          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid &&
-          incoming().customerUid == existing().customerUid &&
-          incoming().shopId == existing().shopId &&
-          isValidRemoteOrder(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+        allow update: if isSignedIn() && (
+          (
+            (isShopOwner(shopId) || isShopStaff(shopId)) &&
+            incoming().customerUid == existing().customerUid &&
+            incoming().shopId == existing().shopId &&
+            isValidRemoteOrder(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing())
+          ) || (
+            existing().customerUid == request.auth.uid &&
+            existing().status in ['requested', 'quoted'] &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+          ) || (
+            existing().customerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['paymentProofRef', 'paymentProofStatus', 'updatedAt']) &&
+            isOptString(incoming(), 'paymentProofRef', 120) &&
+            incoming().paymentProofStatus == 'submitted' &&
+            incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+          )
+        );
         allow delete: if isSignedIn() && (
           existing().customerUid == request.auth.uid ||
-          get(/databases/$(database)/documents/public_shops/$(shopId)).data.ownerUid == request.auth.uid
+          isShopOwner(shopId)
         );
+
+        match /messages/{messageId} {
+          allow get, list: if isSignedIn() && (
+            get(/databases/$(database)/documents/public_shops/$(shopId)/remote_orders/$(orderId)).data.customerUid == request.auth.uid ||
+            isShopOwner(shopId) ||
+            isShopStaff(shopId) ||
+            isFounder()
+          );
+          allow create: if isSignedIn() && isValidId(messageId) &&
+            isValidOrderMessage(incoming()) && (
+              (get(/databases/$(database)/documents/public_shops/$(shopId)/remote_orders/$(orderId)).data.customerUid == request.auth.uid && incoming().senderRole == 'customer') ||
+              ((isShopOwner(shopId) || isShopStaff(shopId)) && incoming().senderRole == 'shop')
+            );
+          allow update, delete: if false;
+        }
+      }
+    }
+
+    // Platform config (live subscription tier pricing, Founder MoMo info, retention defaults)
+    match /platform_config/{configId} {
+      allow get, list: if true;
+      allow create, update: if isFounder() && configId == 'global';
+      allow delete: if false;
+    }
+
+    // Shop monthly subscription payment requests (MoMo / Airtel / Zamtel proof -> Founder approval)
+    match /subscription_requests/{requestId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid || isFounder()
+      );
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        isValidSubscriptionRequest(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isFounder() &&
+        isValidSubscriptionRequest(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().shopId == existing().shopId &&
+        hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isFounder();
+    }
+
+    // Escalated order disputes queue
+    match /disputes/{disputeId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.raisedByUid == request.auth.uid ||
+        get(/databases/$(database)/documents/public_shops/$(resource.data.shopId)).data.ownerUid == request.auth.uid ||
+        isFounder()
+      );
+      allow create: if isSignedIn() && isValidId(disputeId) &&
+        incoming().raisedByUid == request.auth.uid &&
+        incoming().status == 'open' &&
+        isValidDispute(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isFounder() &&
+        isValidDispute(incoming()) &&
+        incoming().raisedByUid == existing().raisedByUid &&
+        hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isFounder();
+    }
+
+    // Founder announcements / broadcasts
+    match /announcements/{announcementId} {
+      allow get, list: if true;
+      allow create: if isFounder() && isValidId(announcementId) && isValidAnnouncement(incoming()) && hasValidTimestampsOnCreate(incoming());
+      allow update: if isFounder() && isValidId(announcementId) && isValidAnnouncement(incoming()) && hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isFounder();
+    }
+
+    // Staff join requests (staff member -> shop owner approval -> staff_members)
+    match /staff_join_requests/{requestId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.requesterUid == request.auth.uid ||
+        isShopOwner(resource.data.shopId) ||
+        isFounder()
+      );
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().shopId is string && incoming().shopId.size() >= 1 && incoming().shopId.size() <= 128 &&
+        isOptString(incoming(), 'shopName', 120) &&
+        isOptString(incoming(), 'shopCode', 20) &&
+        isOptString(incoming(), 'requesterName', 120) &&
+        isOptString(incoming(), 'requesterEmail', 160) &&
+        hasValidTimestampsOnCreate(incoming());
+      allow update: if isSignedIn() && (
+        isShopOwner(existing().shopId) || isFounder()
+      ) &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().shopId == existing().shopId &&
+        incoming().status in ['pending', 'approved', 'rejected'] &&
+        isOptString(incoming(), 'ownerNote', 300) &&
+        hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isSignedIn() && (
+        resource.data.requesterUid == request.auth.uid ||
+        isShopOwner(resource.data.shopId) ||
+        isFounder()
+      );
+    }
+
+    // Founder-managed B2B / partner wallets (tracks contact, phone, opening amount, balance, notes)
+    match /founder_wallets/{walletId} {
+      allow get, list, create, update, delete: if isFounder();
+    }
+
+    // Approved additional founders (written ONLY by the primary founder)
+    match /platform_admins/{adminUid} {
+      allow get: if isSignedIn() && (request.auth.uid == adminUid || isPrimaryFounder());
+      allow list, create, update, delete: if isPrimaryFounder();
+    }
+
+    // Founder team join requests (any signed-in user may request; only primary founder approves/rejects)
+    match /founder_join_requests/{requestId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.requesterUid == request.auth.uid || isPrimaryFounder()
+      );
+      allow create: if isSignedIn() && isValidId(requestId) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        isOptString(incoming(), 'requesterName', 120) &&
+        isOptString(incoming(), 'requesterEmail', 160) &&
+        isOptString(incoming(), 'reason', 500) &&
+        hasValidTimestampsOnCreate(incoming());
+      allow update: if isPrimaryFounder() &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().status in ['pending', 'approved', 'rejected'] &&
+        isOptString(incoming(), 'reviewNote', 400) &&
+        hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isPrimaryFounder() || (isSignedIn() && resource.data.requesterUid == request.auth.uid);
+    }
+
+    // Direct Customer/Shop Owner -> Founder Feedback Chat (text, voice note, transcript, photo)
+    match /feedback_threads/{threadId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.senderUid == request.auth.uid || isFounder()
+      );
+      allow create: if isSignedIn() && isValidId(threadId) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().senderRole in ['customer', 'shop'] &&
+        isOptString(incoming(), 'senderName', 120) &&
+        isOptString(incoming(), 'senderEmail', 160) &&
+        isOptString(incoming(), 'shopName', 120) &&
+        isOptString(incoming(), 'lastMessage', 400) &&
+        hasValidTimestampsOnCreate(incoming());
+      allow update: if isSignedIn() && (
+        existing().senderUid == request.auth.uid || isFounder()
+      ) &&
+        incoming().senderUid == existing().senderUid &&
+        hasValidTimestampsOnUpdate(incoming(), existing());
+      allow delete: if isFounder();
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && (
+          get(/databases/$(database)/documents/feedback_threads/$(threadId)).data.senderUid == request.auth.uid ||
+          isFounder()
+        );
+        allow create: if isSignedIn() && isValidId(messageId) &&
+          incoming().senderUid == request.auth.uid && (
+            (get(/databases/$(database)/documents/feedback_threads/$(threadId)).data.senderUid == request.auth.uid && incoming().senderRole in ['customer', 'shop']) ||
+            (isFounder() && incoming().senderRole == 'founder')
+          ) &&
+          isOptString(incoming(), 'senderName', 120) &&
+          isOptString(incoming(), 'text', 2000) &&
+          isOptString(incoming(), 'voiceTranscript', 2000) &&
+          isOptString(incoming(), 'audioBase64', 420000) &&
+          isOptString(incoming(), 'photoBase64', 280000) &&
+          incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+        allow update, delete: if false;
       }
     }
 

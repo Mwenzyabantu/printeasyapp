@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddShoppingCart
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Payments
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,9 +45,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.OrderEntity
 import com.example.data.ShopEntity
@@ -274,13 +280,14 @@ fun ManualOrderDialog(
         paymentMethod: String,
         folderTag: String,
         note: String,
-        pickedUri: Uri?,
+        pickedUris: List<Uri>,
     ) -> Unit,
     shop: ShopEntity? = null,
 ) {
+    val context = LocalContext.current
     var customer by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("") }
-    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var attachedFiles by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
     var bwText by remember { mutableStateOf("1") }
     var colorText by remember { mutableStateOf("0") }
     var copiesText by remember { mutableStateOf("1") }
@@ -297,11 +304,26 @@ fun ManualOrderDialog(
     var note by remember { mutableStateOf("") }
 
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            pickedUri = uri
-            if (fileName.isBlank()) fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected_Doc.pdf"
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val existing = attachedFiles.map { it.first.toString() }.toSet()
+        val added = uris
+            .filter { it.toString() !in existing }
+            .distinctBy { it.toString() }
+            .map { uri ->
+                val resolved = runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "Selected_Doc.pdf" }
+                    ?: "Selected_Doc.pdf"
+                uri to resolved
+            }
+        if (added.isNotEmpty()) {
+            attachedFiles = attachedFiles + added
+            if (fileName.isBlank()) fileName = added.first().second
         }
     }
 
@@ -378,14 +400,14 @@ fun ManualOrderDialog(
                                 paymentMethod,
                                 folderTag.trim(),
                                 note.trim(),
-                                pickedUri,
+                                attachedFiles.map { it.first },
                             )
                             onDismiss()
                         },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.height(50.dp).testTag("manual_order_submit_button"),
                     ) {
-                        Text("Add to Queue")
+                        Text(if (attachedFiles.size > 1) "Add ${attachedFiles.size} Jobs" else "Add to Queue")
                     }
                 }
             }
@@ -400,24 +422,80 @@ fun ManualOrderDialog(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("manual_customer_input"),
             )
-            OutlinedTextField(
-                value = fileName,
-                onValueChange = { fileName = it },
-                label = { Text("Document Title") },
-                placeholder = { Text("e.g. Thesis Draft.pdf") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (attachedFiles.size <= 1) {
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("Document Title") },
+                    placeholder = { Text("e.g. Thesis Draft.pdf") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             OutlinedButton(
                 onClick = {
-                    filePicker.launch(arrayOf("application/pdf", "image/*", "text/plain"))
+                    filePicker.launch(arrayOf("application/pdf", "image/*", "text/plain", "*/*"))
                 },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("manual_order_pick_files_button"),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (pickedUri != null) "File attached" else "Attach PDF / Image (optional)")
+                Text(
+                    if (attachedFiles.isNotEmpty()) {
+                        "Add More Files (${attachedFiles.size} attached)"
+                    } else {
+                        "Attach PDF / Images (optional)"
+                    },
+                )
+            }
+            if (attachedFiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    attachedFiles.forEachIndexed { idx, (uri, name) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { attachedFiles = attachedFiles.filterNot { it.first == uri } },
+                                    modifier = Modifier.testTag("manual_remove_file_$idx"),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Remove $name",
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (attachedFiles.size > 1) {
+                        Text(
+                            text = "Each file creates a separate job in the queue. Delivery is charged only once.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
 

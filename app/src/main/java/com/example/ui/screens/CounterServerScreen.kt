@@ -21,7 +21,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -79,8 +83,20 @@ fun CounterServerScreen(
     var showGuide by remember { mutableStateOf(false) }
     var devicesExpanded by remember { mutableStateOf(false) }
 
-    val qrUrl = state.serverUrl
-    val qrBitmap = remember(qrUrl) { QrCodeGenerator.generate(qrUrl, 512) }
+    val localLanUrl = state.serverUrl
+    val permanentOnlineUrl = remember(state.shop?.onlineWebBaseUrl, state.shop?.shopCode, localLanUrl) {
+        val shop = state.shop
+        if (shop != null && shop.shopCode.isNotBlank()) shop.onlineShopUrl() else localLanUrl
+    }
+    val smartQrPayload = remember(state.shop?.onlineWebBaseUrl, state.shop?.shopCode, localLanUrl, isOnline) {
+        val shop = state.shop
+        if (shop != null && shop.shopCode.isNotBlank()) {
+            shop.smartQrUrl(if (isOnline && localLanUrl.startsWith("http")) localLanUrl else null)
+        } else {
+            localLanUrl
+        }
+    }
+    val qrBitmap = remember(smartQrPayload) { QrCodeGenerator.generate(smartQrPayload, 512) }
 
     val now = System.currentTimeMillis()
     val clients = state.server.connectedClients
@@ -109,36 +125,154 @@ fun CounterServerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        // Status pill
+                        // QR Code (Dual-Address Smart QR when server is online)
                         Surface(
-                            shape = CircleShape,
-                            color = if (isOnline) sc.onlineContainer else cs.surfaceVariant,
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.size(220.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(14.dp)) {
+                                if (qrBitmap != null) {
+                                    Image(
+                                        bitmap = qrBitmap.asImageBitmap(),
+                                        contentDescription = "Customer QR code for $permanentOnlineUrl",
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
+
+                        // Permanent QR address + Copy Link + Uptime directly below scan instruction
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = cs.primaryContainer.copy(alpha = 0.65f),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isOnline) sc.online else cs.onSurfaceVariant),
-                                )
                                 Text(
-                                    text = when (state.server.status) {
-                                        ServerStatus.ONLINE -> "Counter Live · ${state.uptimeText}"
-                                        ServerStatus.STARTING -> "Starting…"
-                                        ServerStatus.ERROR -> "Error"
-                                        ServerStatus.OFFLINE -> "Counter Offline"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (isOnline) sc.onOnlineContainer else cs.onSurfaceVariant,
+                                    text = if (isOnline) "Smart QR · Online + Shop Wi-Fi" else "Permanent QR · Never changes",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            }
+                            Text(
+                                text = permanentOnlineUrl,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = cs.onSurface,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.testTag("server_address_text"),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cb.setPrimaryClip(ClipData.newPlainText("PrintEasy Shop Link", permanentOnlineUrl))
+                                    onMessage("Shop link copied!")
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.height(48.dp).testTag("copy_shop_link_button"),
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Copy Link")
+                            }
+                            Text(
+                                text = if (isOnline) {
+                                    "Customers scan this QR or open the address on shop Wi-Fi."
+                                } else {
+                                    "Tap Start Server below so nearby devices can connect."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            // Uptime placed directly below the scan instruction line
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isOnline) sc.onlineContainer else cs.surfaceVariant,
+                                modifier = Modifier.testTag("server_uptime_pill"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isOnline) sc.online else cs.onSurfaceVariant),
+                                    )
+                                    Text(
+                                        text = if (isOnline) "Uptime · ${state.uptimeText}" else "Uptime · Offline",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (isOnline) sc.onOnlineContainer else cs.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (isOnline) {
+                                Text(
+                                    text = "Direct Wi-Fi: $localLanUrl",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = cs.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("server_local_lan_url"),
                                 )
                             }
                         }
 
-                        // Primary Start / Stop Button
+                        // Save & Print permanent QR Code actions
+                        state.shop?.let { shop ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        QrPosterPrinter.saveQrPosterToGallery(
+                                            context = context,
+                                            shop = shop,
+                                            targetUrl = permanentOnlineUrl,
+                                            isOfflineLan = false,
+                                        ).fold(
+                                            onSuccess = { msg -> onMessage(msg) },
+                                            onFailure = { err -> onMessage(err.localizedMessage ?: "Could not save QR image.") },
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("download_qr_button"),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Save QR", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val ok = QrPosterPrinter.printPoster(context, shop, permanentOnlineUrl, isOfflineLan = false)
+                                        onMessage(if (ok) "Opening print preview for QR poster…" else "Could not open print preview.")
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("print_qr_button"),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Print QR", maxLines = 1)
+                                }
+                            }
+                        }
+
+                        // Primary Start / Stop Button moved BELOW Save QR & Print QR
                         Button(
                             onClick = onToggleServer,
                             enabled = !isStarting,
@@ -161,96 +295,6 @@ fun CounterServerScreen(
                                 text = if (isOnline) "Stop Server" else "Start Server",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             )
-                        }
-
-                        // QR Code
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.size(220.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(14.dp)) {
-                                if (qrBitmap != null) {
-                                    Image(
-                                        bitmap = qrBitmap.asImageBitmap(),
-                                        contentDescription = "Customer QR code for $qrUrl",
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                            }
-                        }
-
-                        // Address directly below QR code
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = qrUrl,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = cs.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.testTag("server_address_text"),
-                            )
-                            Text(
-                                text = if (isOnline) {
-                                    "Customers scan this QR or open the address on shop Wi-Fi."
-                                } else {
-                                    "Tap Start Server so nearby devices can connect."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        // Save & Print QR Code actions (for sticking on the wall)
-                        state.shop?.let { shop ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                FilledTonalButton(
-                                    onClick = {
-                                        QrPosterPrinter.saveQrPosterToGallery(
-                                            context = context,
-                                            shop = shop,
-                                            targetUrl = qrUrl,
-                                            isOfflineLan = true,
-                                        ).fold(
-                                            onSuccess = { msg -> onMessage(msg) },
-                                            onFailure = { err -> onMessage(err.localizedMessage ?: "Could not save QR image.") },
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("download_qr_button"),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Save QR", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        val ok = QrPosterPrinter.printPoster(context, shop, qrUrl, isOfflineLan = true)
-                                        onMessage(if (ok) "Opening print preview for QR poster…" else "Could not open print preview.")
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("print_qr_button"),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Print QR", maxLines = 1)
-                                }
-                            }
                         }
 
                         if (!state.server.lastError.isNullOrBlank()) {
@@ -314,7 +358,7 @@ fun CounterServerScreen(
                                 Text("1. Turn on Mobile Hotspot on this phone (or connect both devices to the same Wi-Fi).", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                                 Text("2. Tap Start Server above.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                                 Text("3. Ask customers to scan the QR code or type the address shown below it in their browser. No internet needed.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                Text("4. Open $qrUrl/counter on your shop PC to download & print files straight to your printer.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                Text("4. Open $localLanUrl/counter on your shop PC to download & print files straight to your printer.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             }
                         }
                     }

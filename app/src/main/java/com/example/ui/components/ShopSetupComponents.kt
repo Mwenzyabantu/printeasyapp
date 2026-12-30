@@ -344,7 +344,14 @@ fun CapabilitiesSelector(
                     Column {
                         items.forEachIndexed { idx, def ->
                             val cur = capabilities.firstOrNull { it.key == def.key }
-                                ?: CapabilitySetting(def.key, def.defaultEnabled, def.defaultPrice, false, def.defaultUnit)
+                                ?: CapabilitySetting(
+                                    key = def.key,
+                                    enabled = def.defaultEnabled,
+                                    price = def.defaultPrice,
+                                    isFree = false,
+                                    askForQuote = false,
+                                    unit = def.defaultUnit,
+                                )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -429,7 +436,11 @@ fun CapabilitiesSelector(
                                         )
                                     }
                                 }
-                                val priceStr = if (item.askForQuote) "Ask for Quote" else "${PricingEngine.formatKwacha(item.price)} / ${item.unit.removePrefix("per ")}"
+                                val priceStr = when {
+                                    item.askForQuote -> "Ask for Quote"
+                                    item.isFree -> "Free"
+                                    else -> "${PricingEngine.formatKwacha(item.price)} / ${item.unit.removePrefix("per ")}"
+                                }
                                 Text("${item.category} · $priceStr", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                             }
                             IconButton(
@@ -471,6 +482,7 @@ private fun AddCustomCapabilityDialog(
     var unit by remember { mutableStateOf("per job") }
     var priceText by remember { mutableStateOf("") }
     var askForQuote by remember { mutableStateOf(false) }
+    var isFree by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var checking by remember { mutableStateOf(false) }
     var aiResult by remember { mutableStateOf<AiCapabilityValidation?>(null) }
@@ -500,7 +512,8 @@ private fun AddCustomCapabilityDialog(
                                 name = cleanName,
                                 category = aiResult?.category ?: "Specialty",
                                 unit = unit,
-                                price = if (askForQuote) 0.0 else p,
+                                price = if (askForQuote || isFree) 0.0 else p,
+                                isFree = isFree && !askForQuote,
                                 askForQuote = askForQuote,
                                 aiVerified = aiResult?.isValid == true,
                                 aiNote = aiResult?.reason.orEmpty(),
@@ -548,18 +561,30 @@ private fun AddCustomCapabilityDialog(
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Ask for quote instead of fixed price", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                Switch(checked = askForQuote, onCheckedChange = { askForQuote = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = !askForQuote && !isFree,
+                    onClick = { askForQuote = false; isFree = false },
+                    label = { Text("Fixed") },
+                )
+                FilterChip(
+                    selected = isFree && !askForQuote,
+                    onClick = { isFree = true; askForQuote = false; priceText = "0" },
+                    label = { Text("Free") },
+                )
+                FilterChip(
+                    selected = askForQuote,
+                    onClick = { askForQuote = true; isFree = false },
+                    label = { Text("Quote") },
+                )
             }
-            if (!askForQuote) {
+            if (!askForQuote && !isFree) {
                 OutlinedTextField(
                     value = priceText,
-                    onValueChange = { priceText = it },
+                    onValueChange = { raw ->
+                        val cleaned = raw.filter { it.isDigit() || it == '.' }
+                        if (cleaned.count { it == '.' } <= 1) priceText = cleaned
+                    },
                     label = { Text("Price (K)") },
                     prefix = { Text("K") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

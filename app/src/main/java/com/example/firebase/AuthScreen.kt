@@ -49,6 +49,11 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +61,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -165,14 +172,21 @@ fun AuthScreen(
     var silentChecked by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    // Prompt shown when a user tries to sign in as Shop Owner / Founder with an account that has no account for that role yet
+    // Prompt shown when a user signs in under Shop portal without an existing owner account
     var pendingShopSignupUid by remember { mutableStateOf<String?>(null) }
     var pendingShopSignupEmail by remember { mutableStateOf<String?>(null) }
+    var showStaffJoinDialog by remember { mutableStateOf(false) }
+    var staffSearchQuery by remember { mutableStateOf("") }
+    var staffAllShops by remember { mutableStateOf<List<PublicShopDirectoryItem>>(emptyList()) }
+    var staffMyRequests by remember { mutableStateOf<List<StaffJoinRequestDto>>(emptyList()) }
+    var staffLoading by remember { mutableStateOf(false) }
+    var staffStatusMessage by remember { mutableStateOf<String?>(null) }
     var pendingFounderSignupUid by remember { mutableStateOf<String?>(null) }
     var pendingFounderSignupEmail by remember { mutableStateOf<String?>(null) }
     var founderSignUpRequested by remember { mutableStateOf(false) }
 
     val syncRepo = remember(context) { FirestoreSyncRepository(context.applicationContext) }
+    val platformCloud = remember(context) { PlatformCloudRepository(context.applicationContext) }
 
     // Hidden developer-style unlock state (no visible mention in normal modes)
     var countdownValue by remember { mutableIntStateOf(0) }
@@ -202,29 +216,63 @@ fun AuthScreen(
                 RoleStore.save(context, AppRole.CUSTOMER)
                 onSignedIn(user.uid, AppRole.CUSTOMER, false)
             }
-            AppRole.SHOP_OWNER -> {
+            AppRole.SHOP_OWNER, AppRole.SHOP_STAFF -> {
                 val hasShop = syncRepo.hasShopOwnerAccount(user.uid)
-                if (hasShop) {
+                if (hasShop && role != AppRole.SHOP_STAFF) {
                     RoleStore.save(context, AppRole.SHOP_OWNER)
                     onSignedIn(user.uid, AppRole.SHOP_OWNER, false)
                 } else {
-                    // Never bounce a Shop Owner attempt to Customer — ask them to sign up as a Shop Owner!
-                    pendingShopSignupUid = user.uid
-                    pendingShopSignupEmail = user.email ?: "this Google account"
+                    // Check if this user has an approved staff membership
+                    val myReqs = platformCloud.fetchMyStaffRequests().getOrDefault(emptyList())
+                    staffMyRequests = myReqs
+                    val approved = myReqs.firstOrNull { it.status == "approved" }
+                    if (approved != null) {
+                        RoleStore.saveStaffShop(context, approved.shopId, approved.shopName, approved.shopCode)
+                        RoleStore.save(context, AppRole.SHOP_STAFF)
+                        onSignedIn(user.uid, AppRole.SHOP_STAFF, false)
+                    } else {
+                        pendingShopSignupUid = user.uid
+                        pendingShopSignupEmail = user.email ?: "this Google account"
+                    }
                 }
             }
             AppRole.FOUNDER -> {
-                if (!RoleStore.isAuthorizedFounder(user.email)) {
+                val isPrimary = RoleStore.isAuthorizedFounder(user.email)
+                val isApprovedAdmin = if (isPrimary) true else platformCloud.isApprovedPlatformAdmin(user.uid)
+                if (!isPrimary && !isApprovedAdmin) {
+                    val existingReq = platformCloud.fetchMyFounderRequest().getOrNull()
+                    if (existingReq?.status == "rejected") {
+                        signOutGoogleAndFirebase(context)
+                        RoleStore.clear(context)
+                        throw SecurityException(
+                            "The founder has rejected your request to join the founder's team." +
+                                (if (existingReq.reviewNote.isNotBlank()) " Note: ${existingReq.reviewNote}" else ""),
+                        )
+                    }
+                    if (existingReq == null) {
+                        val submitted = platformCloud.submitFounderJoinRequest(
+                            reason = "Requested Founder Console access from PrintEasy Android app.",
+                        ).getOrNull()
+                        val alertEmail = com.example.domain.EmailTemplateBuilder.founderJoinRequestAlert(
+                            primaryFounderEmail = RoleStore.AUTHORIZED_FOUNDER_EMAIL,
+                            applicantName = user.displayName ?: user.email?.substringBefore("@").orEmpty(),
+                            applicantEmail = user.email.orEmpty(),
+                            applicantUid = user.uid,
+                            reason = submitted?.reason.orEmpty(),
+                        )
+                        com.example.domain.EmailTemplateBuilder.openEmailDraft(context, alertEmail)
+                    }
                     signOutGoogleAndFirebase(context)
                     RoleStore.clear(context)
                     throw SecurityException(
-                        "No authorized Founder account found for ${user.email ?: "this Google account"}. Founder sign-up is restricted to the authorized founder email.",
+                        "Your request to join the founder's team has been sent to the primary founder for approval. You will be notified once reviewed.",
                     )
                 }
                 val prefs = context.getSharedPreferences("print_easy_role_prefs", Context.MODE_PRIVATE)
                 val founderRegistered = prefs.getBoolean("founder_account_registered_${user.uid}", false)
                 if (founderRegistered || founderSignUpRequested) {
                     prefs.edit().putBoolean("founder_account_registered_${user.uid}", true).apply()
+                    RoleStore.setApprovedFounderSession(context, true)
                     RoleStore.save(context, AppRole.FOUNDER)
                     onSignedIn(user.uid, AppRole.FOUNDER, false)
                 } else {
@@ -243,7 +291,8 @@ fun AuthScreen(
         val existing = auth.currentUser
         if (existing != null) {
             val savedRole = RoleStore.load(context)
-            val resolvedRole = if (savedRole == AppRole.FOUNDER && !RoleStore.isAuthorizedFounder(existing.email)) {
+            val isFounderAllowed = RoleStore.isAuthorizedFounder(existing.email) || RoleStore.isApprovedFounderSession(context)
+            val resolvedRole = if (savedRole == AppRole.FOUNDER && !isFounderAllowed) {
                 AppRole.CUSTOMER
             } else {
                 savedRole
@@ -252,8 +301,8 @@ fun AuthScreen(
         }
     }
 
-    // Dialog: No Shop Owner account found → prompt to Sign up as a Shop Owner
-    if (pendingShopSignupUid != null) {
+    // Dialog: Signed into Shop portal — choose Owner Sign-Up OR Staff Member Join Request
+    if (pendingShopSignupUid != null && !showStaffJoinDialog) {
         AlertDialog(
             onDismissRequest = {
                 scope.launch {
@@ -263,26 +312,61 @@ fun AuthScreen(
                 pendingShopSignupUid = null
                 pendingShopSignupEmail = null
             },
-            title = { Text("Create a Shop Owner Account") },
+            title = { Text("Continue as Owner or Staff") },
             text = {
-                Text(
-                    "No Shop Owner account was found for ${pendingShopSignupEmail.orEmpty()}. Would you like to sign up as a Shop Owner and set up your print shop now?",
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val uid = pendingShopSignupUid ?: return@Button
-                        pendingShopSignupUid = null
-                        pendingShopSignupEmail = null
-                        RoleStore.save(context, AppRole.SHOP_OWNER)
-                        onSignedIn(uid, AppRole.SHOP_OWNER, true)
-                    },
-                    modifier = Modifier.testTag("confirm_shop_owner_signup_button"),
-                ) {
-                    Text("Sign up as Shop Owner")
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Signed in as ${pendingShopSignupEmail.orEmpty()}. Choose how you want to continue in the Shop portal:",
+                    )
+                    val pendingReq = staffMyRequests.firstOrNull { it.status == "pending" }
+                    if (pendingReq != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "Pending request: ${pendingReq.shopName} (waiting for the shop owner to accept).",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val uid = pendingShopSignupUid ?: return@Button
+                            pendingShopSignupUid = null
+                            pendingShopSignupEmail = null
+                            RoleStore.save(context, AppRole.SHOP_OWNER)
+                            onSignedIn(uid, AppRole.SHOP_OWNER, true)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("confirm_shop_owner_signup_button"),
+                    ) {
+                        Icon(Icons.Rounded.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Sign up as Shop Owner")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            staffStatusMessage = null
+                            staffSearchQuery = ""
+                            showStaffJoinDialog = true
+                            scope.launch {
+                                staffLoading = true
+                                staffAllShops = syncRepo.fetchPublicShops().getOrDefault(emptyList())
+                                staffMyRequests = platformCloud.fetchMyStaffRequests().getOrDefault(emptyList())
+                                staffLoading = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("join_as_staff_button"),
+                    ) {
+                        Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Log in as Staff Member")
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(
                     onClick = {
@@ -296,6 +380,82 @@ fun AuthScreen(
                 ) {
                     Text("Cancel")
                 }
+            },
+        )
+    }
+
+    // Dialog: Fuzzy shop search for Staff Members to request owner approval
+    if (showStaffJoinDialog) {
+        val matches = remember(staffAllShops, staffSearchQuery) {
+            PlatformCloudRepository.findMatchingShops(staffAllShops, staffSearchQuery)
+        }
+        AlertDialog(
+            onDismissRequest = { showStaffJoinDialog = false },
+            title = { Text("Find Your Shop") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "Type your shop's name (partial or slightly misspelled names still match), pick it from the list, and send a request to the shop owner.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = staffSearchQuery,
+                        onValueChange = { staffSearchQuery = it; staffStatusMessage = null },
+                        label = { Text("Shop Name or Code") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("staff_shop_search_input"),
+                    )
+                    if (staffLoading) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                            Text("Searching shops…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (staffSearchQuery.trim().length >= 2 && matches.isEmpty()) {
+                        Text("No matching shop found. Try a shorter word or the shop code.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    } else {
+                        matches.forEach { shop ->
+                            val alreadyRequested = staffMyRequests.any { it.shopId == shop.id && it.status == "pending" }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(shop.name, fontWeight = FontWeight.Bold)
+                                    Text("${shop.landmarkDirections.ifBlank { shop.location }} · #${shop.shopCode}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Button(
+                                        enabled = !alreadyRequested,
+                                        onClick = {
+                                            scope.launch {
+                                                platformCloud.submitStaffJoinRequest(shop)
+                                                    .onSuccess {
+                                                        staffMyRequests = platformCloud.fetchMyStaffRequests().getOrDefault(emptyList())
+                                                        staffStatusMessage = "Request sent to ${shop.name}! The shop owner will receive a notification to accept or reject."
+                                                    }
+                                                    .onFailure {
+                                                        staffStatusMessage = "Could not send request: ${it.message}"
+                                                    }
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(if (alreadyRequested) "Request Pending" else "Request to Join")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    staffStatusMessage?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStaffJoinDialog = false }) { Text("Done") }
             },
         )
     }
@@ -599,20 +759,20 @@ fun AuthScreen(
                             }
                         }
 
-                        AppRole.SHOP_OWNER -> {
+                        AppRole.SHOP_OWNER, AppRole.SHOP_STAFF -> {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    text = "Shop Owner Console",
+                                    text = "Shop Portal",
                                     style = MaterialTheme.typography.titleLarge,
                                     color = cs.primary,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
                                 )
                                 Text(
-                                    text = "Sign in with Google to manage your print queue, pricing, counter QR server, and daily cash flow.",
+                                    text = "Sign in with Google as a shop owner or approved staff member to manage jobs and counter Wi-Fi.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = cs.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
@@ -746,7 +906,7 @@ fun AuthScreen(
                         .testTag(
                             when (selectedMode) {
                                 AppRole.CUSTOMER -> "login_to_print_button"
-                                AppRole.SHOP_OWNER -> "shop_owner_sign_in_button"
+                                AppRole.SHOP_OWNER, AppRole.SHOP_STAFF -> "shop_owner_sign_in_button"
                                 AppRole.FOUNDER -> "founder_sign_in_button"
                             },
                         ),
@@ -761,7 +921,7 @@ fun AuthScreen(
                         Text(
                             text = when (selectedMode) {
                                 AppRole.CUSTOMER -> "Log In to Print"
-                                AppRole.SHOP_OWNER -> "Continue with Google"
+                                AppRole.SHOP_OWNER, AppRole.SHOP_STAFF -> "Continue with Google"
                                 AppRole.FOUNDER -> "Sign in with Google"
                             },
                             style = MaterialTheme.typography.titleSmall,
@@ -826,14 +986,14 @@ fun AuthScreen(
                             )
                             Spacer(Modifier.size(8.dp))
                             Text(
-                                text = "Log in as Shop Owner",
+                                text = "Log in as Shop",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = cs.onSurfaceVariant,
                             )
                         }
                     }
 
-                    AppRole.SHOP_OWNER -> {
+                    AppRole.SHOP_OWNER, AppRole.SHOP_STAFF -> {
                         TextButton(
                             onClick = {
                                 errorMessage = null
