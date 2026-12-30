@@ -47,11 +47,13 @@ compose.desktop {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "PrintEasy"
             packageVersion = "1.0.0"
-            description = "Print Easy Desktop — Print Studio & Parallel AI Copilot"
+            description = "Print Easy Desktop — Print Studio, File Sync & Parallel AI Copilot"
             vendor = "Print Easy"
+            copyright = "Copyright (c) 2026 Print Easy"
             // Needed so sqlite-jdbc (java.sql), Ktor Netty (jdk.unsupported/java.naming), and PDFBox/printing work after jlink
             includeAllModules = true
             windows {
+                iconFile.set(project.file("installer/PrintEasy.ico"))
                 menuGroup = "Print Easy"
                 shortcut = true
                 dirChooser = true

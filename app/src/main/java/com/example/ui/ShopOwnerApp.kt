@@ -846,7 +846,6 @@ private fun AuthenticatedShopOwnerApp(
                             ShopTab.FINANCE -> FinanceScreen(
                                 state = state,
                                 viewModel = viewModel,
-                                onExportCsv = { fileName, csv -> shareCsvFile(context, fileName, csv, showMessage) },
                                 onMessage = showMessage,
                             )
                             ShopTab.SHOP -> MyShopScreen(
@@ -1080,23 +1079,5 @@ private fun TabIcon(tab: ShopTab, pendingCount: Int) {
         }
     } else {
         Icon(imageVector = icon, contentDescription = tab.label)
-    }
-}
-
-private fun shareCsvFile(context: Context, fileName: String, csv: String, onMessage: (String) -> Unit) {
-    runCatching {
-        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val file = File(dir, fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_"))
-        file.writeText(csv, Charsets.UTF_8)
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, fileName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, "Export $fileName"))
-    }.onFailure {
-        onMessage("Could not export report: ${it.message}")
     }
 }

@@ -4,6 +4,7 @@ import android.os.Build
 import com.example.data.OrderEntity
 import com.example.data.OrderMessageEntity
 import com.example.data.ShopEntity
+import com.example.data.resolveOnlineWebBaseUrl
 import com.example.domain.DocumentAnalysisResult
 import com.example.domain.DocumentAnalyzer
 import com.example.domain.FinishingSelection
@@ -351,6 +352,20 @@ class LocalHttpServer(
             }
 
             (method == "GET" || method == "HEAD") && (
+                path == "/favicon.png" || path == "/icon-192.png" || path == "/icon-512.png" || path == "/manifest.webmanifest"
+                ) && assetProvider != null -> {
+                val assetName = "webapp${path}"
+                val mime = if (path.endsWith(".webmanifest")) "application/manifest+json; charset=utf-8" else "image/png"
+                val bytes = assetProvider.invoke(assetName)
+                if (bytes != null) {
+                    writeBytesResponse(output, 200, "OK", mime, bytes, isHead)
+                    onRequestLogged(method, path, clientIp, 200)
+                } else {
+                    writeBytesResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "Not found".toByteArray(), isHead)
+                }
+            }
+
+            (method == "GET" || method == "HEAD") && (
                 path == "/" || path == "/index.html" || path == "/in-shop" ||
                     path == "/orders" || path.startsWith("/shop/")
                 ) -> {
@@ -415,7 +430,7 @@ class LocalHttpServer(
                     put("bindingPrice", shop.bindingPrice)
                     put("laminationPrice", shop.laminationPrice)
                     put("holePunchPrice", shop.holePunchPrice)
-                    put("onlineWebBaseUrl", shop.onlineWebBaseUrl)
+                    put("onlineWebBaseUrl", resolveOnlineWebBaseUrl(shop.onlineWebBaseUrl))
                     put("lanMode", true)
                 }
                 writeJson(output, 200, "OK", obj.toString(), isHead)

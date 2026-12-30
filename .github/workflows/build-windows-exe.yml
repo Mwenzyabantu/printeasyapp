@@ -6,11 +6,12 @@ on:
     branches: [main, master]
     paths:
       - "desktop/**"
+      - "webapp/**"
       - ".github/workflows/build-windows-exe.yml"
 
 jobs:
-  build-windows-exe:
-    name: Build PrintEasy Windows .exe & .msi
+  build-windows-setup:
+    name: Build Curated PrintEasy Windows Setup (.exe)
     runs-on: windows-latest
 
     steps:
@@ -28,14 +29,63 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Build installable Windows .exe
+      - name: Build self-contained PrintEasy Windows app bundle
         working-directory: desktop
-        run: gradle packageExe --no-daemon --console=plain
+        run: gradle createDistributable --no-daemon --console=plain
 
-      - name: Upload PrintEasy Windows .exe
+      - name: Sign PrintEasy.exe (when code-signing secrets are configured)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) {
+            Write-Host "::notice::WINDOWS_CERT_PFX_BASE64 secret not set — building unsigned installer. Add a real Authenticode certificate secret in GitHub to eliminate SmartScreen warnings."
+            exit 0
+          }
+          $pfxPath = "$env:RUNNER_TEMP\printeasy_codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found on runner" }
+          & $signtool.FullName sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "desktop\build\compose\binaries\main\app\PrintEasy\PrintEasy.exe"
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed for PrintEasy.exe" }
+          Remove-Item $pfxPath -Force
+
+      - name: Ensure Inno Setup (ISCC) is available
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler ISCC.exe not found."
+          }
+
+      - name: Compile curated PrintEasy-Setup-1.0.0.exe installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "desktop\installer\printeasy.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed to compile printeasy.iss" }
+
+      - name: Sign PrintEasy-Setup-1.0.0.exe (when code-signing secrets are configured)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)) { exit 0 }
+          $pfxPath = "$env:RUNNER_TEMP\printeasy_codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe | Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "desktop\installer\output\PrintEasy-Setup-1.0.0.exe"
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed for installer" }
+          Remove-Item $pfxPath -Force
+
+      - name: Upload curated PrintEasy Windows Setup (.exe)
         uses: actions/upload-artifact@v4
         with:
-          name: PrintEasy-Windows-Exe
-          path: desktop/build/compose/binaries/main/exe/*.exe
+          name: PrintEasy-Windows-Setup
+          path: desktop/installer/output/PrintEasy-Setup-*.exe
           if-no-files-found: error
           retention-days: 30

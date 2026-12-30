@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,17 +31,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +57,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -73,9 +81,9 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Built-in Zero-Third-Party-App Document Studio for Windows.
- * Inspect PDF/Office pages via thumbnails, select/exclude pages, override B&W vs Color per page,
- * calculate exact Kwacha pricing & savings, and print directly through the Windows Print Spooler.
+ * Elevated Zero-Third-Party-App Document Studio for Windows.
+ * Inspect PDF/Office pages via crisp thumbnails, select/exclude pages, toggle B&W vs Color
+ * per page, calculate exact Kwacha pricing & savings, and print via Windows Print Spooler.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +94,7 @@ fun DocumentStudioScreen(
     onSendToCopilot: (String) -> Unit,
     onStatusMessage: (String) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val t = PrintEasyTheme.tokens
     val scope = rememberCoroutineScope()
 
     var activeFilePath by remember(initialFilePath) { mutableStateOf(initialFilePath) }
@@ -174,112 +182,180 @@ fun DocumentStudioScreen(
     val allColorTotal = (chosenList.size * colorRateZmw) * copies
     val savings = (allColorTotal - estTotal).coerceAtLeast(0.0)
 
-    Row(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        // Left: Page Thumbnail Grid & Selection
-        Surface(shape = RoundedCornerShape(16.dp), color = cs.surface, modifier = Modifier.weight(1.75f).fillMaxHeight()) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            scanResult?.file?.name ?: "Document Studio (Zero Third-Party Apps)",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (scanResult != null) {
-                                "${scanResult!!.totalPages} pages · ${selectedPages.size} selected · Click thumbnail to include/exclude"
-                            } else {
-                                "Open a PDF or Office document to inspect pages, toggle color/B&W, and print directly."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            val picker = FileDialog(null as Frame?, "Open Document in Studio", FileDialog.LOAD)
-                            picker.isVisible = true
-                            if (picker.directory != null && picker.file != null) {
-                                activeFilePath = File(picker.directory, picker.file).absolutePath
-                            }
-                        }) {
-                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Open File")
-                        }
-                        if (activeFilePath != null) {
-                            OutlinedButton(onClick = { onSendToCopilot(activeFilePath!!) }) {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Ask Copilot")
-                            }
-                        }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        PageHeader(
+            title = scanResult?.file?.name ?: "Document Studio",
+            subtitle = if (scanResult != null) {
+                "${scanResult!!.totalPages} pages · ${selectedPages.size} selected · Click thumbnail to include or exclude"
+            } else {
+                "Inspect PDF or Office pages, toggle B&W / Color per page, and print directly."
+            },
+            badge = if (scanResult != null) {
+                {
+                    StatusPill(
+                        label = "${selectedPages.size}/${scanResult!!.totalPages} selected",
+                        containerColor = t.brandSoft,
+                        contentColor = t.brand,
+                    )
+                }
+            } else null,
+            actions = {
+                if (activeFilePath != null) {
+                    OutlinedButton(
+                        onClick = { onSendToCopilot(activeFilePath!!) },
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, t.hairline),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = t.purple, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Ask Copilot", color = t.textPrimary)
                     }
                 }
+                Button(
+                    onClick = {
+                        val picker = FileDialog(null as Frame?, "Open Document in Studio", FileDialog.LOAD)
+                        picker.isVisible = true
+                        if (picker.directory != null && picker.file != null) {
+                            activeFilePath = File(picker.directory, picker.file).absolutePath
+                        }
+                    },
+                    shape = RoundedCornerShape(9.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = t.brand, contentColor = t.onBrand),
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open File")
+                }
+            },
+        )
 
+        Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Left: Page Thumbnail Canvas
+            DesktopCard(modifier = Modifier.weight(1.75f).fillMaxHeight(), padding = 16.dp) {
                 if (scanResult != null) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         OutlinedTextField(
                             value = topicFilter,
                             onValueChange = { topicFilter = it },
-                            placeholder = { Text("Select pages by topic (e.g. cell biology)") },
+                            placeholder = { Text("Select pages by topic (e.g. cell biology)…", style = MaterialTheme.typography.bodySmall) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = t.textMuted, modifier = Modifier.size(17.dp)) },
                             singleLine = true,
+                            shape = RoundedCornerShape(9.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = t.brand,
+                                unfocusedBorderColor = t.hairline,
+                                focusedContainerColor = t.subtleBg,
+                                unfocusedContainerColor = t.subtleBg,
+                            ),
                             modifier = Modifier.weight(1f),
                         )
-                        Button(onClick = {
-                            val s = scanResult ?: return@Button
-                            val matches = DocumentIntelligenceEngine.findPagesByTopic(s, topicFilter)
-                            if (matches.isEmpty()) {
-                                onStatusMessage("No pages matched \"$topicFilter\".")
-                            } else {
-                                selectedPages = matches.map { it.pageNumber }.toSet()
-                                onStatusMessage("Selected ${matches.size} pages matching \"$topicFilter\".")
-                            }
-                        }) { Text("Select Topic") }
-                        OutlinedButton(onClick = { selectedPages = scanResult!!.pages.map { it.pageNumber }.toSet() }) { Text("All") }
-                        OutlinedButton(onClick = { selectedPages = emptySet() }) { Text("None") }
+                        Button(
+                            onClick = {
+                                val s = scanResult ?: return@Button
+                                val matches = DocumentIntelligenceEngine.findPagesByTopic(s, topicFilter)
+                                if (matches.isEmpty()) {
+                                    onStatusMessage("No pages matched \"$topicFilter\".")
+                                } else {
+                                    selectedPages = matches.map { it.pageNumber }.toSet()
+                                    onStatusMessage("Selected ${matches.size} pages matching \"$topicFilter\".")
+                                }
+                            },
+                            shape = RoundedCornerShape(9.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = t.brand, contentColor = t.onBrand),
+                            modifier = Modifier.height(48.dp),
+                        ) { Text("Select Topic") }
+                        OutlinedButton(
+                            onClick = { selectedPages = scanResult!!.pages.map { it.pageNumber }.toSet() },
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, t.hairline),
+                            modifier = Modifier.height(48.dp),
+                        ) { Text("All", color = t.textPrimary) }
+                        OutlinedButton(
+                            onClick = { selectedPages = emptySet() },
+                            shape = RoundedCornerShape(9.dp),
+                            border = BorderStroke(1.dp, t.hairline),
+                            modifier = Modifier.height(48.dp),
+                        ) { Text("None", color = t.textPrimary) }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = t.hairline)
+                    Spacer(Modifier.height(12.dp))
                 }
-
-                HorizontalDivider()
 
                 when {
                     scanning -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CircularProgressIndicator()
-                            Text(scanProgress.ifBlank { "Scanning document…" }, color = cs.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator(color = t.brand, strokeWidth = 2.5.dp)
+                            Text(scanProgress.ifBlank { "Scanning document…" }, style = MaterialTheme.typography.bodySmall, color = t.textMuted)
                         }
                     }
-                    scanResult == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Click Open File or pick a document from File Manager to preview pages here.", color = cs.onSurfaceVariant)
-                    }
+                    scanResult == null -> EmptyStateView(
+                        icon = Icons.Rounded.Description,
+                        title = "No document open",
+                        message = "Click Open File above or choose a document from your Vault to inspect pages and print.",
+                        modifier = Modifier.fillMaxSize(),
+                        action = {
+                            OutlinedButton(
+                                onClick = {
+                                    val picker = FileDialog(null as Frame?, "Open Document in Studio", FileDialog.LOAD)
+                                    picker.isVisible = true
+                                    if (picker.directory != null && picker.file != null) {
+                                        activeFilePath = File(picker.directory, picker.file).absolutePath
+                                    }
+                                },
+                                shape = RoundedCornerShape(9.dp),
+                            ) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Browse Local Files")
+                            }
+                        },
+                    )
                     else -> {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 148.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            columns = GridCells.Adaptive(minSize = 152.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(scanResult!!.pages, key = { it.pageNumber }) { insight ->
                                 val isSelected = insight.pageNumber in selectedPages
                                 val isColor = colorOverridePages[insight.pageNumber] == true
                                 val thumb = thumbCache[insight.pageNumber]
+                                val hoverSource = remember { MutableInteractionSource() }
+                                val isHovered by hoverSource.collectIsHoveredAsState()
 
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelected) cs.primaryContainer.copy(alpha = 0.25f) else cs.surfaceVariant.copy(alpha = 0.45f),
+                                    color = if (isSelected) t.brandSoft.copy(alpha = if (t.isDark) 0.5f else 0.7f) else t.subtleBg,
                                     border = BorderStroke(
                                         width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.2f),
+                                        color = when {
+                                            isSelected -> t.brand
+                                            isHovered -> t.borderStrong
+                                            else -> t.hairline
+                                        },
                                     ),
-                                    modifier = Modifier.clickable {
-                                        selectedPages = if (isSelected) selectedPages - insight.pageNumber else selectedPages + insight.pageNumber
-                                    },
+                                    modifier = Modifier
+                                        .hoverable(hoverSource)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            selectedPages = if (isSelected) selectedPages - insight.pageNumber else selectedPages + insight.pageNumber
+                                        },
                                 ) {
-                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                         Box(
-                                            modifier = Modifier.fillMaxWidth().aspectRatio(0.74f).background(cs.surface, RoundedCornerShape(8.dp)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.74f)
+                                                .background(if (t.isDark) Color(0xFF0F172A) else Color.White, RoundedCornerShape(8.dp)),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             if (thumb != null) {
@@ -287,32 +363,50 @@ fun DocumentStudioScreen(
                                                     bitmap = thumb,
                                                     contentDescription = "Page ${insight.pageNumber}",
                                                     contentScale = ContentScale.Fit,
-                                                    modifier = Modifier.fillMaxSize().padding(2.dp),
+                                                    modifier = Modifier.fillMaxSize().padding(3.dp),
                                                 )
                                             } else {
-                                                Text("Page ${insight.pageNumber}", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                                Text("Page ${insight.pageNumber}", style = MaterialTheme.typography.labelMedium.tabular(), color = t.textMuted)
                                             }
                                             if (isSelected) {
                                                 Icon(
                                                     Icons.Rounded.CheckCircle,
                                                     contentDescription = "Selected",
-                                                    tint = cs.primary,
-                                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp),
+                                                    tint = t.brand,
+                                                    modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(19.dp),
                                                 )
                                             }
                                         }
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text("Pg ${insight.pageNumber}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("Pg ${insight.pageNumber}", style = MaterialTheme.typography.labelSmall.tabular().copy(fontWeight = FontWeight.Bold), color = t.textPrimary)
                                             Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isColor) cs.primary.copy(alpha = 0.16f) else cs.surfaceVariant,
-                                                modifier = Modifier.clickable {
-                                                    colorOverridePages = colorOverridePages + (insight.pageNumber to !isColor)
-                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (isColor) t.brandSoft else t.elevatedBg,
+                                                border = BorderStroke(1.dp, if (isColor) t.brand.copy(alpha = 0.35f) else t.hairline),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .clickable { colorOverridePages = colorOverridePages + (insight.pageNumber to !isColor) },
                                             ) {
-                                                Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                    Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(11.dp))
-                                                    Text(if (isColor) "Color" else "B&W", style = MaterialTheme.typography.labelSmall)
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Palette,
+                                                        contentDescription = null,
+                                                        tint = if (isColor) t.brand else t.textMuted,
+                                                        modifier = Modifier.size(11.dp),
+                                                    )
+                                                    Text(
+                                                        if (isColor) "Color" else "B&W",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = if (isColor) t.brand else t.textSecondary,
+                                                    )
                                                 }
                                             }
                                         }
@@ -323,125 +417,192 @@ fun DocumentStudioScreen(
                     }
                 }
             }
-        }
 
-        // Right: Native Print Controls & Live Quote
-        Surface(shape = RoundedCornerShape(16.dp), color = cs.surface, modifier = Modifier.weight(0.95f).fillMaxHeight()) {
-            Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Print Controls", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-
-                Surface(shape = RoundedCornerShape(12.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Selected Range: ${DocumentIntelligenceEngine.formatCompactRanges(chosenList)}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
-                        Text("B&W: ${bwList.size}p (${DocumentIntelligenceEngine.formatCompactRanges(bwList)})", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        Text("Color: ${colorList.size}p (${DocumentIntelligenceEngine.formatCompactRanges(colorList)})", style = MaterialTheme.typography.labelSmall, color = cs.primary)
-                    }
-                }
-
-                OutlinedTextField(
-                    value = copiesText,
-                    onValueChange = { copiesText = it.filter(Char::isDigit).take(3) },
-                    label = { Text("Copies") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                Text("Sides", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DuplexOption.entries.forEach { d ->
-                        FilterChip(selected = duplex == d, onClick = { duplex = d }, label = { Text(d.label.substringBefore(" (")) })
-                    }
-                }
-
-                Text("Paper & Orientation", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PaperSizeOption.entries.forEach { p ->
-                        FilterChip(selected = paperSize == p, onClick = { paperSize = p }, label = { Text(p.label) })
-                    }
-                    FilterChip(selected = landscape, onClick = { landscape = !landscape }, label = { Text(if (landscape) "Landscape" else "Portrait") })
-                }
-
-                Text("Routing Mode", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = smartSplit, onClick = { smartSplit = true }, label = { Text("Smart Split B&W / Color") })
-                    FilterChip(selected = !smartSplit, onClick = { smartSplit = false }, label = { Text("Single Job") })
-                }
-
-                Text("Color Actions", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = {
-                        colorOverridePages = chosenList.associateWith { false }
-                    }) { Text("All B&W") }
-                    OutlinedButton(onClick = {
-                        colorOverridePages = chosenList.associateWith { true }
-                    }) { Text("All Color") }
-                    OutlinedButton(onClick = {
-                        scanResult?.let { s -> colorOverridePages = s.pages.associate { it.pageNumber to it.isColor } }
-                    }) { Text("Auto") }
-                }
-
-                HorizontalDivider()
-
-                Surface(shape = RoundedCornerShape(12.dp), color = cs.primaryContainer, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Estimated Customer Total", style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer)
-                        Text("K${"%.2f".format(estTotal)}", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = cs.onPrimaryContainer)
-                        if (savings > 0.0) {
-                            Text("Saves K${"%.2f".format(savings)} vs all-color", style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer)
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        val s = scanResult ?: return@Button
-                        if (chosenList.isEmpty()) {
-                            onStatusMessage("Select at least one page to print.")
-                            return@Button
-                        }
-                        printing = true
-                        scope.launch {
-                            val res = withContext(Dispatchers.IO) {
-                                if (smartSplit) {
-                                    WindowsPrintService.printSmartSplit(
-                                        pdfFile = s.file,
-                                        bwPages = bwList,
-                                        colorPages = colorList,
-                                        copies = copies,
-                                        duplex = duplex,
-                                        bwPrinterName = selectedBwPrinter,
-                                        colorPrinterName = selectedColorPrinter,
-                                    ).map { it.joinToString(" | ") }
-                                } else {
-                                    WindowsPrintService.printPdfDirect(
-                                        PrintJobConfig(
-                                            pdfFile = s.file,
-                                            selectedPages = chosenList,
-                                            copies = copies,
-                                            color = colorList.isNotEmpty(),
-                                            duplex = duplex,
-                                            paperSize = paperSize,
-                                            landscape = landscape,
-                                            printerName = selectedBwPrinter,
-                                        ),
-                                    )
-                                }
-                            }
-                            printing = false
-                            res.onSuccess { onStatusMessage(it) }.onFailure { onStatusMessage("Print failed: ${it.message}") }
-                        }
-                    },
-                    enabled = !printing && scanResult != null && chosenList.isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+            // Right: Print & Pricing Inspector
+            DesktopCard(modifier = Modifier.weight(0.95f).fillMaxHeight(), padding = 18.dp) {
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (printing) "Sending to Printer…" else "Print Now (${chosenList.size}p × $copies)")
+                    Text("Print Inspector", style = MaterialTheme.typography.titleMedium, color = t.textPrimary)
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = t.subtleBg,
+                        border = BorderStroke(1.dp, t.hairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                "Range: ${DocumentIntelligenceEngine.formatCompactRanges(chosenList)}",
+                                style = MaterialTheme.typography.bodySmall.mono().copy(fontWeight = FontWeight.SemiBold),
+                                color = t.textPrimary,
+                            )
+                            Text("B&W: ${bwList.size}p (${DocumentIntelligenceEngine.formatCompactRanges(bwList)})", style = MaterialTheme.typography.labelSmall.tabular(), color = t.textMuted)
+                            Text("Color: ${colorList.size}p (${DocumentIntelligenceEngine.formatCompactRanges(colorList)})", style = MaterialTheme.typography.labelSmall.tabular(), color = t.brand)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = copiesText,
+                        onValueChange = { copiesText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Copies") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(9.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = t.brand,
+                            unfocusedBorderColor = t.hairline,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    StudioOptionGroup("Sides") {
+                        DuplexOption.entries.forEach { d ->
+                            StudioPill(
+                                label = d.label.substringBefore(" ("),
+                                selected = duplex == d,
+                                onClick = { duplex = d },
+                            )
+                        }
+                    }
+
+                    StudioOptionGroup("Paper & Orientation") {
+                        PaperSizeOption.entries.forEach { p ->
+                            StudioPill(
+                                label = p.label,
+                                selected = paperSize == p,
+                                onClick = { paperSize = p },
+                            )
+                        }
+                        StudioPill(
+                            label = if (landscape) "Landscape" else "Portrait",
+                            selected = landscape,
+                            onClick = { landscape = !landscape },
+                        )
+                    }
+
+                    StudioOptionGroup("Routing Mode") {
+                        StudioPill(label = "Smart Split B&W / Color", selected = smartSplit, onClick = { smartSplit = true })
+                        StudioPill(label = "Single Job", selected = !smartSplit, onClick = { smartSplit = false })
+                    }
+
+                    StudioOptionGroup("Quick Color Override") {
+                        OutlinedButton(onClick = { colorOverridePages = chosenList.associateWith { false } }, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, t.hairline)) {
+                            Text("All B&W", style = MaterialTheme.typography.labelSmall, color = t.textPrimary)
+                        }
+                        OutlinedButton(onClick = { colorOverridePages = chosenList.associateWith { true } }, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, t.hairline)) {
+                            Text("All Color", style = MaterialTheme.typography.labelSmall, color = t.textPrimary)
+                        }
+                        OutlinedButton(onClick = { scanResult?.let { s -> colorOverridePages = s.pages.associate { it.pageNumber to it.isColor } } }, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, t.hairline)) {
+                            Text("Auto", style = MaterialTheme.typography.labelSmall, color = t.textPrimary)
+                        }
+                    }
+
+                    HorizontalDivider(color = t.hairline)
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = t.brandSoft,
+                        border = BorderStroke(1.dp, t.brand.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("Estimated Customer Total", style = MaterialTheme.typography.labelSmall, color = t.textSecondary)
+                            Text(
+                                "K${"%.2f".format(estTotal)}",
+                                style = MaterialTheme.typography.headlineMedium.tabular().copy(fontWeight = FontWeight.ExtraBold),
+                                color = t.brand,
+                            )
+                            if (savings > 0.0) {
+                                Text(
+                                    "Smart Split saves K${"%.2f".format(savings)} vs all-color",
+                                    style = MaterialTheme.typography.labelSmall.tabular().copy(fontWeight = FontWeight.SemiBold),
+                                    color = t.success,
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val s = scanResult ?: return@Button
+                            if (chosenList.isEmpty()) {
+                                onStatusMessage("Select at least one page to print.")
+                                return@Button
+                            }
+                            printing = true
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    if (smartSplit) {
+                                        WindowsPrintService.printSmartSplit(
+                                            pdfFile = s.file,
+                                            bwPages = bwList,
+                                            colorPages = colorList,
+                                            copies = copies,
+                                            duplex = duplex,
+                                            bwPrinterName = selectedBwPrinter,
+                                            colorPrinterName = selectedColorPrinter,
+                                        ).map { it.joinToString(" | ") }
+                                    } else {
+                                        WindowsPrintService.printPdfDirect(
+                                            PrintJobConfig(
+                                                pdfFile = s.file,
+                                                selectedPages = chosenList,
+                                                copies = copies,
+                                                color = colorList.isNotEmpty(),
+                                                duplex = duplex,
+                                                paperSize = paperSize,
+                                                landscape = landscape,
+                                                printerName = selectedBwPrinter,
+                                            ),
+                                        )
+                                    }
+                                }
+                                printing = false
+                                res.onSuccess { onStatusMessage(it) }.onFailure { onStatusMessage("Print failed: ${it.message}") }
+                            }
+                        },
+                        enabled = !printing && scanResult != null && chosenList.isNotEmpty(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = t.brand, contentColor = t.onBrand),
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                    ) {
+                        Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (printing) "Sending to Printer…" else "Print Now (${chosenList.size}p × $copies)")
+                    }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StudioOptionGroup(title: String, content: @Composable () -> Unit) {
+    val t = PrintEasyTheme.tokens
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = t.textSecondary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StudioPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val t = PrintEasyTheme.tokens
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) t.brand else t.elevatedBg,
+        border = BorderStroke(1.dp, if (selected) t.brand else t.hairline),
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (selected) t.onBrand else t.textSecondary,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }

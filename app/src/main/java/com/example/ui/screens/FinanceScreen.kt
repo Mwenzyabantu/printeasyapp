@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.OrderStatus
 import com.example.domain.PricingEngine
+import com.example.ui.components.FinancialExportDialog
 import com.example.ui.theme.LocalStatusColors
 import com.example.viewmodel.ShopOwnerState
 import com.example.viewmodel.ShopOwnerViewModel
@@ -67,7 +68,6 @@ import java.util.Locale
 fun FinanceScreen(
     state: ShopOwnerState,
     viewModel: ShopOwnerViewModel,
-    onExportCsv: (fileName: String, csv: String) -> Unit,
     onMessage: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -75,6 +75,7 @@ fun FinanceScreen(
     val dateFmt = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.US) }
 
     var showTrendDialog by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
     var showAddSaleDialog by remember { mutableStateOf(false) }
     var showAddExpenseDialog by remember { mutableStateOf(false) }
     var filterTab by remember { mutableStateOf("overview") } // overview | sales | expenses
@@ -86,24 +87,6 @@ fun FinanceScreen(
     val totalIncome = completedRevenue + walkInRevenue
     val totalExpenses = remember(state.expenses) { state.expenses.sumOf { it.amount } }
     val netProfit = totalIncome - totalExpenses
-
-    val buildCsv: () -> String = {
-        buildString {
-            appendLine("Type,Date,Description,CategoryOrMethod,Amount_ZMW")
-            state.orders.filter { it.status == OrderStatus.COMPLETED.key }.forEach { o ->
-                val d = dateFmt.format(Date(o.updatedAtMillis)).replace(",", " ")
-                appendLine("Order,\"$d\",\"#${o.pickupCode} ${o.fileName.replace("\"", "'")}\",${o.paymentMethod},${String.format(Locale.US, "%.2f", o.shopPayout)}")
-            }
-            state.cashSales.forEach { s ->
-                val d = dateFmt.format(Date(s.createdAtMillis)).replace(",", " ")
-                appendLine("CashSale,\"$d\",\"${s.description.replace("\"", "'")}\",${s.paymentMethod},${String.format(Locale.US, "%.2f", s.amount)}")
-            }
-            state.expenses.forEach { e ->
-                val d = dateFmt.format(Date(e.createdAtMillis)).replace(",", " ")
-                appendLine("Expense,\"$d\",\"${e.title.replace("\"", "'")}\",${e.category},-${String.format(Locale.US, "%.2f", e.amount)}")
-            }
-        }
-    }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
@@ -141,13 +124,10 @@ fun FinanceScreen(
                                 Icon(Icons.Rounded.ShowChart, contentDescription = "Money flow trend chart")
                             }
                             IconButton(
-                                onClick = {
-                                    onExportCsv("printeasy_finance.csv", buildCsv())
-                                    onMessage("Prepared finance CSV export.")
-                                },
-                                modifier = Modifier.testTag("finance_export_csv_button"),
+                                onClick = { showExportDialog = true },
+                                modifier = Modifier.testTag("finance_export_docs_button"),
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = "Export finance CSV")
+                                Icon(Icons.Rounded.Download, contentDescription = "Download financial documents")
                             }
                         }
                     }
@@ -264,6 +244,14 @@ fun FinanceScreen(
 
     if (showTrendDialog) {
         CashFlowTrendDialog(state = state, onDismiss = { showTrendDialog = false })
+    }
+
+    if (showExportDialog) {
+        FinancialExportDialog(
+            state = state,
+            onDismiss = { showExportDialog = false },
+            onMessage = onMessage,
+        )
     }
 
     if (showAddSaleDialog) {

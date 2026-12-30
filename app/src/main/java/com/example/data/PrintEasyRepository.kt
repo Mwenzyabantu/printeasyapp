@@ -59,12 +59,22 @@ class PrintEasyRepository(
         }
         if (shopDao.countShops() == 0) {
             shopDao.upsertShop(defaultHostShop())
+        } else {
+            val host = shopDao.getHostShop()
+            if (host != null) {
+                val resolved = resolveOnlineWebBaseUrl(host.onlineWebBaseUrl)
+                if (resolved != host.onlineWebBaseUrl) {
+                    shopDao.upsertShop(host.copy(onlineWebBaseUrl = resolved, updatedAtMillis = System.currentTimeMillis()))
+                }
+            }
         }
     }
 
     suspend fun getHostShop(): ShopEntity {
         ensureSeeded()
-        return shopDao.getHostShop() ?: defaultHostShop()
+        val host = shopDao.getHostShop() ?: defaultHostShop()
+        val resolved = resolveOnlineWebBaseUrl(host.onlineWebBaseUrl)
+        return if (resolved != host.onlineWebBaseUrl) host.copy(onlineWebBaseUrl = resolved) else host
     }
 
     suspend fun getPlatformConfig(): PlatformConfigEntity {
@@ -73,7 +83,12 @@ class PrintEasyRepository(
     }
 
     suspend fun saveShop(shop: ShopEntity) {
-        shopDao.upsertShop(shop.copy(updatedAtMillis = System.currentTimeMillis()))
+        shopDao.upsertShop(
+            shop.copy(
+                onlineWebBaseUrl = resolveOnlineWebBaseUrl(shop.onlineWebBaseUrl),
+                updatedAtMillis = System.currentTimeMillis(),
+            ),
+        )
     }
 
     suspend fun savePlatformConfig(config: PlatformConfigEntity) {

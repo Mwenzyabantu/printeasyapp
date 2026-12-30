@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.data.OFFICIAL_PRINT_EASY_WEB_URL
 import com.example.domain.QrCodeGenerator
 import com.example.domain.QrPosterPrinter
 import com.example.server.ConnectedClient
@@ -84,16 +85,21 @@ fun CounterServerScreen(
     var devicesExpanded by remember { mutableStateOf(false) }
 
     val localLanUrl = state.serverUrl
-    val permanentOnlineUrl = remember(state.shop?.onlineWebBaseUrl, state.shop?.shopCode, localLanUrl) {
+    val permanentOnlineUrl = remember(state.shop?.onlineWebBaseUrl, state.shop?.shopCode, localLanUrl, isOnline) {
         val shop = state.shop
-        if (shop != null && shop.shopCode.isNotBlank()) shop.onlineShopUrl() else localLanUrl
+        when {
+            shop != null && shop.shopCode.isNotBlank() -> shop.onlineShopUrl()
+            isOnline && localLanUrl.startsWith("http") -> localLanUrl
+            else -> OFFICIAL_PRINT_EASY_WEB_URL
+        }
     }
     val smartQrPayload = remember(state.shop?.onlineWebBaseUrl, state.shop?.shopCode, localLanUrl, isOnline) {
         val shop = state.shop
-        if (shop != null && shop.shopCode.isNotBlank()) {
-            shop.smartQrUrl(if (isOnline && localLanUrl.startsWith("http")) localLanUrl else null)
-        } else {
-            localLanUrl
+        when {
+            shop != null && shop.shopCode.isNotBlank() ->
+                shop.smartQrUrl(if (isOnline && localLanUrl.startsWith("http")) localLanUrl else null)
+            isOnline && localLanUrl.startsWith("http") -> localLanUrl
+            else -> OFFICIAL_PRINT_EASY_WEB_URL
         }
     }
     val qrBitmap = remember(smartQrPayload) { QrCodeGenerator.generate(smartQrPayload, 512) }

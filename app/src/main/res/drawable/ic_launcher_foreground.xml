@@ -1,8 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/print_easy_icon_fg_1798402152160"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Unified Print Easy bold printer mark strictly centered within 66dp safe zone -->
+    <group
+        android:scaleX="0.165"
+        android:scaleY="0.165"
+        android:translateX="11.76"
+        android:translateY="11.76">
+        <!-- Top paper sheet -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M174,96h164c11,0 20,9 20,20v80H154v-80C154,105 163,96 174,96z" />
+        <!-- Main printer body -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M118,176h276c23.2,0 42,18.8 42,42v76c0,23.2 -18.8,42 -42,42H118c-23.2,0 -42,-18.8 -42,-42v-76C76,194.8 94.8,176 118,176z" />
+        <!-- Output slot recess -->
+        <path
+            android:fillColor="#FF1D4ED8"
+            android:pathData="M158,276h196c8.8,0 16,7.2 16,16v110c0,8.8 -7.2,16 -16,16H158c-8.8,0 -16,-7.2 -16,-16V292C142,283.2 149.2,276 158,276z" />
+        <!-- Printed paper emerging -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M166,284h180c6.6,0 12,5.4 12,12v98c0,6.6 -5.4,12 -12,12H166c-6.6,0 -12,-5.4 -12,-12v-98C154,289.4 159.4,284 166,284z" />
+        <!-- Crisp printed text lines -->
+        <path
+            android:fillColor="#FF1D4ED8"
+            android:pathData="M194,318h124c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6H194c-3.3,0 -6,-2.7 -6,-6v-2C188,320.7 190.7,318 194,318z" />
+        <path
+            android:fillColor="#FF1D4ED8"
+            android:pathData="M194,350h96c3.3,0 6,2.7 6,6v2c0,3.3 -2.7,6 -6,6H194c-3.3,0 -6,-2.7 -6,-6v-2C188,352.7 190.7,350 194,350z" />
+        <!-- Teal status LED -->
+        <path
+            android:fillColor="#FF1D4ED8"
+            android:pathData="M382,210a16,16 0 1,0 0.01,0z" />
+        <path
+            android:fillColor="#FF2DD4BF"
+            android:pathData="M382,214a12,12 0 1,0 0.01,0z" />
+    </group>
+</vector>

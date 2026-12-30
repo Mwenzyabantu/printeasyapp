@@ -1,0 +1,14 @@
+PRINT EASY DESKTOP — END-USER LICENSE AGREEMENT
+Version 1.0 (2026)
+
+1. GRANT OF LICENSE
+Print Easy grants you a non-exclusive, non-transferable license to install and use Print Easy Desktop on Windows computers owned or operated by your print shop or organization.
+
+2. LOCAL DATA & PRIVACY
+Documents received from paired mobile phones or opened inside Document Studio are stored locally on your computer (by default in your user folder under PrintEasyFiles and .printeasy). You remain responsible for safeguarding customer documents and deleting copies once jobs are complete.
+
+3. THIRD-PARTY LIBRARIES
+Print Easy Desktop bundles open-source components including Apache PDFBox, ZXing, Ktor, Kotlin Coroutines, Compose Multiplatform, SQLite JDBC, and the Eclipse Temurin OpenJDK runtime under their respective licenses.
+
+4. DISCLAIMER
+The software is provided "as is" without warranties of any kind. Always verify print previews, page counts, and pricing before completing large print jobs.

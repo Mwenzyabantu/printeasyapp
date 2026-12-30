@@ -6,9 +6,11 @@ import androidx.annotation.Keep
 import com.example.R
 import com.example.data.CashSaleEntity
 import com.example.data.ExpenseEntity
+import com.example.data.OFFICIAL_PRINT_EASY_WEB_URL
 import com.example.data.OrderEntity
 import com.example.data.OrderMessageEntity
 import com.example.data.ShopEntity
+import com.example.data.resolveOnlineWebBaseUrl
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentId
@@ -88,7 +90,7 @@ data class PublicShopDirectoryItem(
     val capabilitiesJson: String = "",
     val customCapabilitiesJson: String = "",
     val lanServerUrl: String = "",
-    val onlineWebBaseUrl: String = "https://gen-lang-client-0139158060.web.app",
+    val onlineWebBaseUrl: String = OFFICIAL_PRINT_EASY_WEB_URL,
     val acceptsCash: Boolean = true,
     val acceptsMtn: Boolean = true,
     val acceptsAirtel: Boolean = true,
@@ -108,7 +110,14 @@ data class PublicShopDirectoryItem(
     val subscriptionExpiresAtMillis: Long = 0L,
     val moderationStatus: String = "active",
 ) {
-    fun onlineUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+    fun onlineUrl(): String {
+        val base = resolveOnlineWebBaseUrl(onlineWebBaseUrl)
+        return if (shopCode.isNotBlank()) {
+            "$base/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+        } else {
+            base
+        }
+    }
 
     /**
      * Returns days remaining until subscription/trial ends (0 = due today, negative = overdue).
@@ -160,7 +169,7 @@ data class PublicShopDirectoryItem(
                 capabilitiesJson = shop.capabilitiesJson,
                 customCapabilitiesJson = shop.customCapabilitiesJson,
                 lanServerUrl = lanServerUrl,
-                onlineWebBaseUrl = shop.onlineWebBaseUrl,
+                onlineWebBaseUrl = resolveOnlineWebBaseUrl(shop.onlineWebBaseUrl),
                 acceptsCash = shop.acceptsCash,
                 acceptsMtn = shop.acceptsMtn,
                 acceptsAirtel = shop.acceptsAirtel,
@@ -330,7 +339,7 @@ class FirestoreSyncRepository(
                 "operatingHoursJson" to shop.operatingHoursJson.take(4000),
                 "capabilitiesJson" to shop.capabilitiesJson.take(6000),
                 "customCapabilitiesJson" to shop.customCapabilitiesJson.take(8000),
-                "onlineWebBaseUrl" to shop.onlineWebBaseUrl.take(240),
+                "onlineWebBaseUrl" to resolveOnlineWebBaseUrl(shop.onlineWebBaseUrl).take(240),
                 "acceptsCash" to shop.acceptsCash,
                 "acceptsMtn" to shop.acceptsMtn,
                 "acceptsAirtel" to shop.acceptsAirtel,

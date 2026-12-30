@@ -1,54 +1,24 @@
 package com.printeasy.desktop
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AdminPanelSettings
-import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Print
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,42 +33,54 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowScope
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import com.printeasy.desktop.copilot.AutonomyMode
 import com.printeasy.desktop.copilot.CopilotNotificationEvent
-import com.printeasy.desktop.copilot.CopilotPermission
 import com.printeasy.desktop.copilot.CopilotSessionManager
-import com.printeasy.desktop.copilot.CopilotTaskStatus
 import com.printeasy.desktop.copilot.DesktopRole
 import com.printeasy.desktop.data.DesktopDatabase
 import com.printeasy.desktop.data.StaffMemberPrivilegeProfile
 import com.printeasy.desktop.print.DetectedPrinter
 import com.printeasy.desktop.print.WindowsPrintService
 import com.printeasy.desktop.sync.DesktopSyncServer
+import com.printeasy.desktop.ui.AuditLogScreen
+import com.printeasy.desktop.ui.CommandPaletteOverlay
+import com.printeasy.desktop.ui.CopilotWorkspaceScreen
+import com.printeasy.desktop.ui.DashboardScreen
 import com.printeasy.desktop.ui.DesktopFileManagerScreen
+import com.printeasy.desktop.ui.DesktopPreferences
+import com.printeasy.desktop.ui.DesktopSidebar
 import com.printeasy.desktop.ui.DesktopSyncScreen
+import com.printeasy.desktop.ui.DesktopTab
 import com.printeasy.desktop.ui.DocumentStudioScreen
+import com.printeasy.desktop.ui.OrdersQueueScreen
 import com.printeasy.desktop.ui.PrintEasyDesktopTheme
+import com.printeasy.desktop.ui.PrintEasyTheme
+import com.printeasy.desktop.ui.PrintEasyWindowStatusBar
+import com.printeasy.desktop.ui.PrintEasyWindowTitleBar
+import com.printeasy.desktop.ui.PrintersScreen
 import com.printeasy.desktop.ui.StaffAccessScreen
-import java.awt.FileDialog
-import java.awt.Frame
+import com.printeasy.desktop.ui.ThemePreference
+import com.printeasy.desktop.ui.loadPrintEasyIconPainter
+import com.printeasy.desktop.ui.loadPrintEasyImageBitmap
+import java.awt.Desktop
+import java.awt.Dimension
 import java.io.File
-
-private enum class DesktopTab(val label: String) {
-    QUEUE("Queue"),
-    STUDIO("Studio"),
-    FILES("Files"),
-    SYNC("Sync"),
-    COPILOT("Copilot"),
-    STAFF("Staff"),
-    PRINTERS("Printers"),
-    AUDIT("Audit"),
-}
+import java.util.Locale
 
 fun main() = application {
     val db = remember { DesktopDatabase() }
@@ -127,43 +109,97 @@ fun main() = application {
         onDispose { runCatching { syncServer.stop() } }
     }
 
-    var darkTheme by remember { mutableStateOf(true) }
+    var uiPrefs by remember { mutableStateOf(DesktopPreferences.load()) }
+    val systemDark = remember { DesktopPreferences.detectSystemDarkTheme() }
+    val resolvedDarkTheme = when (uiPrefs.themePreference) {
+        ThemePreference.SYSTEM -> systemDark
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+    }
+
+    var commandPaletteOpen by remember { mutableStateOf(false) }
+
+    val windowState = rememberWindowState(width = 1380.dp, height = 860.dp)
+    val iconPainter = remember { loadPrintEasyIconPainter() }
+    val logoBitmap = remember { loadPrintEasyImageBitmap() }
 
     Window(
         onCloseRequest = ::exitApplication,
-        title = "Print Easy Desktop — Document Studio, File Sync & Parallel Copilot",
-        state = rememberWindowState(width = 1360.dp, height = 840.dp),
+        title = "Print Easy Desktop",
+        icon = iconPainter,
+        state = windowState,
+        undecorated = true,
+        onPreviewKeyEvent = { ev ->
+            if (ev.type == KeyEventType.KeyDown) {
+                if ((ev.isCtrlPressed || ev.isMetaPressed) && ev.key == Key.K) {
+                    commandPaletteOpen = !commandPaletteOpen
+                    true
+                } else if (ev.key == Key.Escape && commandPaletteOpen) {
+                    commandPaletteOpen = false
+                    true
+                } else {
+                    false
+                }
+            } else false
+        },
     ) {
-        PrintEasyDesktopTheme(darkTheme = darkTheme) {
+        LaunchedEffect(Unit) {
+            window.minimumSize = Dimension(1040, 680)
+        }
+        PrintEasyDesktopTheme(darkTheme = resolvedDarkTheme) {
             PrintEasyDesktopApp(
+                windowState = windowState,
+                logoBitmap = logoBitmap,
                 db = db,
                 syncServer = syncServer,
                 manager = manager,
                 dataRefreshTick = dataRefreshTick,
                 onRefreshData = { dataRefreshTick += 1 },
-                darkTheme = darkTheme,
-                onToggleTheme = { darkTheme = !darkTheme },
+                themePreference = uiPrefs.themePreference,
+                onSetTheme = { nextTheme ->
+                    val updated = uiPrefs.copy(themePreference = nextTheme)
+                    uiPrefs = updated
+                    DesktopPreferences.save(updated)
+                },
+                sidebarCollapsed = uiPrefs.sidebarCollapsed,
+                onToggleSidebarCollapse = {
+                    val updated = uiPrefs.copy(sidebarCollapsed = !uiPrefs.sidebarCollapsed)
+                    uiPrefs = updated
+                    DesktopPreferences.save(updated)
+                },
+                commandPaletteOpen = commandPaletteOpen,
+                onSetCommandPaletteOpen = { commandPaletteOpen = it },
+                onExitApp = ::exitApplication,
             )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PrintEasyDesktopApp(
+private fun WindowScope.PrintEasyDesktopApp(
+    windowState: WindowState,
+    logoBitmap: ImageBitmap?,
     db: DesktopDatabase,
     syncServer: DesktopSyncServer,
     manager: CopilotSessionManager,
     dataRefreshTick: Int,
     onRefreshData: () -> Unit,
-    darkTheme: Boolean,
-    onToggleTheme: () -> Unit,
+    themePreference: ThemePreference,
+    onSetTheme: (ThemePreference) -> Unit,
+    sidebarCollapsed: Boolean,
+    onToggleSidebarCollapse: () -> Unit,
+    commandPaletteOpen: Boolean,
+    onSetCommandPaletteOpen: (Boolean) -> Unit,
+    onExitApp: () -> Unit,
 ) {
+    val t = PrintEasyTheme.tokens
     val sessions by manager.sessions.collectAsState()
     val activeSessionId by manager.activeSessionId.collectAsState()
     val auditLog by manager.auditLog.collectAsState()
+    val isServerRunning by syncServer.running.collectAsState()
 
-    var selectedTab by remember { mutableStateOf(DesktopTab.STUDIO) }
+    // Flagship Dashboard Overview is the default landing tab
+    var selectedTab by remember { mutableStateOf(DesktopTab.DASHBOARD) }
     var currentRole by remember { mutableStateOf(DesktopRole.SHOP_OWNER) }
     var printers by remember { mutableStateOf<List<DetectedPrinter>>(emptyList()) }
     var activeToast by remember { mutableStateOf<CopilotNotificationEvent?>(null) }
@@ -174,6 +210,10 @@ private fun PrintEasyDesktopApp(
     val orders = remember(dataRefreshTick) { db.listOrders() }
     val pairedDevices = remember(dataRefreshTick) { db.listPairedDevices() }
     val staffProfiles = remember(dataRefreshTick) { db.listStaffProfiles() }
+
+    val activeOrdersCount = remember(orders) {
+        orders.count { it.status.lowercase(Locale.ROOT) !in setOf("completed", "cancelled") }
+    }
 
     LaunchedEffect(Unit) {
         printers = runCatching { WindowsPrintService.listPrinters() }.getOrDefault(emptyList())
@@ -191,386 +231,233 @@ private fun PrintEasyDesktopApp(
     }
     if (selectedTab !in visibleTabs) selectedTab = visibleTabs.first()
 
-    val cs = MaterialTheme.colorScheme
-    Scaffold(
-        bottomBar = {
-            if (sessions.isNotEmpty()) {
-                Surface(color = cs.surfaceVariant, tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("Live Agents:", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = cs.onSurfaceVariant)
-                        sessions.forEach { s ->
+    val openStorageFolder = {
+        runCatching { Desktop.getDesktop().open(db.storageDir) }
+            .onFailure { statusBanner = "Could not open folder: ${db.storageDir.absolutePath}" }
+        Unit
+    }
+    val launchNewAgent = {
+        val s = manager.createSession(role = currentRole)
+        manager.openSessionFromNotification(s.id)
+        selectedTab = DesktopTab.COPILOT
+    }
+    val sendFileToCopilot: (String) -> Unit = { path ->
+        val s = manager.createSession(role = currentRole, title = File(path).name.take(22), attachedFilePath = path)
+        manager.openSessionFromNotification(s.id)
+        selectedTab = DesktopTab.COPILOT
+    }
+    val openFileInStudio: (String) -> Unit = { path ->
+        studioFilePath = path
+        selectedTab = DesktopTab.STUDIO
+    }
+
+    val isMaximized = windowState.placement == WindowPlacement.Maximized
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = t.appCanvas,
+            border = if (isMaximized) null else BorderStroke(1.dp, t.borderStrong.copy(alpha = 0.7f)),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Custom Branded Window Title Bar
+                PrintEasyWindowTitleBar(
+                    logoBitmap = logoBitmap,
+                    activeSectionLabel = selectedTab.section,
+                    activeTabLabel = selectedTab.label,
+                    currentRole = currentRole,
+                    onSelectRole = { currentRole = it },
+                    isServerRunning = isServerRunning,
+                    lanUrl = syncServer.pairingUrl(),
+                    themePreference = themePreference,
+                    onCycleTheme = { onSetTheme(themePreference.next()) },
+                    onOpenCommandPalette = { onSetCommandPaletteOpen(true) },
+                    isMaximized = isMaximized,
+                    onMinimize = { windowState.isMinimized = true },
+                    onToggleMaximize = {
+                        windowState.placement = if (isMaximized) WindowPlacement.Floating else WindowPlacement.Maximized
+                    },
+                    onClose = onExitApp,
+                )
+                HorizontalDivider(color = t.hairline)
+
+                // Main Shell Row: Collapsible Grouped Sidebar + Active Workspace
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    DesktopSidebar(
+                        visibleTabs = visibleTabs,
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it },
+                        collapsed = sidebarCollapsed,
+                        onToggleCollapse = onToggleSidebarCollapse,
+                        ordersBadgeCount = activeOrdersCount,
+                        filesBadgeCount = files.size,
+                        activeAgentsCount = sessions.size,
+                        themePreference = themePreference,
+                        onCycleTheme = { onSetTheme(themePreference.next()) },
+                        onOpenCommandPalette = { onSetCommandPaletteOpen(true) },
+                    )
+
+                    Column(modifier = Modifier.weight(1f).fillMaxHeight().background(t.appCanvas)) {
+                        statusBanner?.let { msg ->
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (activeSessionId == s.id && !s.minimized && selectedTab == DesktopTab.COPILOT) cs.primaryContainer else cs.surface,
-                                modifier = Modifier.clickable {
+                                color = t.brandSoft,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(msg, style = MaterialTheme.typography.bodySmall, color = t.brand, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { statusBanner = null }) { Text("Dismiss", color = t.brand) }
+                                }
+                            }
+                            HorizontalDivider(color = t.brand.copy(alpha = 0.2f))
+                        }
+
+                        activeToast?.let { toast ->
+                            Surface(
+                                color = if (toast.isApprovalNeeded) t.dangerSoft else t.purpleSoft,
+                                modifier = Modifier.fillMaxWidth().clickable {
                                     selectedTab = DesktopTab.COPILOT
-                                    manager.openSessionFromNotification(s.id)
+                                    manager.openSessionFromNotification(toast.sessionId)
+                                    activeToast = null
                                 },
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    when (s.status) {
-                                        CopilotTaskStatus.WORKING -> CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
-                                        CopilotTaskStatus.WAITING_APPROVAL -> Box(Modifier.size(8.dp).background(cs.error, CircleShape))
-                                        else -> Box(Modifier.size(8.dp).background(cs.secondary, CircleShape))
-                                    }
-                                    Text("${s.title}${if (s.unreadCount > 0) " (${s.unreadCount})" else ""}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                                    Icon(
+                                        Icons.Rounded.NotificationsActive,
+                                        contentDescription = null,
+                                        tint = if (toast.isApprovalNeeded) t.danger else t.purple,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Text(
+                                        "${toast.title}: ${toast.message} (Click to open)",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = t.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { activeToast = null }) { Text("Dismiss") }
                                 }
                             }
+                            HorizontalDivider(color = t.hairline)
                         }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = {
-                            selectedTab = DesktopTab.COPILOT
-                            manager.createSession(role = currentRole)
-                        }) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("New Agent")
-                        }
-                    }
-                }
-            }
-        },
-    ) { padding ->
-        Row(modifier = Modifier.fillMaxSize().padding(padding)) {
-            NavigationRail(containerColor = cs.surface) {
-                Spacer(Modifier.height(8.dp))
-                visibleTabs.forEach { tab ->
-                    val icon = when (tab) {
-                        DesktopTab.QUEUE -> Icons.Rounded.ListAlt
-                        DesktopTab.STUDIO -> Icons.Rounded.Description
-                        DesktopTab.FILES -> Icons.Rounded.Folder
-                        DesktopTab.SYNC -> Icons.Rounded.Sync
-                        DesktopTab.COPILOT -> Icons.Rounded.AutoAwesome
-                        DesktopTab.STAFF -> Icons.Rounded.AdminPanelSettings
-                        DesktopTab.PRINTERS -> Icons.Rounded.Print
-                        DesktopTab.AUDIT -> Icons.Rounded.History
-                    }
-                    NavigationRailItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = { Icon(icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onToggleTheme) {
-                    Icon(if (darkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = "Toggle Theme")
-                }
-                Spacer(Modifier.height(8.dp))
-            }
 
-            Column(modifier = Modifier.weight(1f).fillMaxHeight().background(cs.background)) {
-                Surface(color = cs.surface, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text("Print Easy Desktop", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                            Text(
-                                "${selectedTab.label} · ${files.size} files · ${orders.size} orders · ${pairedDevices.size} paired phone(s)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                            )
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(DesktopRole.SHOP_OWNER, DesktopRole.STAFF, DesktopRole.FOUNDER).forEach { role ->
-                                FilterChip(
-                                    selected = currentRole == role,
-                                    onClick = { currentRole = role },
-                                    label = { Text(role.label) },
+                        Crossfade(
+                            targetState = selectedTab,
+                            animationSpec = tween(durationMillis = 150),
+                            label = "workspaceCrossfade",
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        ) { tab ->
+                            when (tab) {
+                                DesktopTab.DASHBOARD -> DashboardScreen(
+                                    currentRole = currentRole,
+                                    orders = orders,
+                                    files = files,
+                                    pairedDevices = pairedDevices,
+                                    printers = printers,
+                                    sessions = sessions,
+                                    isServerRunning = isServerRunning,
+                                    lanUrl = syncServer.pairingUrl(),
+                                    storageDir = db.storageDir,
+                                    onNavigate = { selectedTab = it },
+                                    onOpenInStudio = openFileInStudio,
+                                    onNewCopilotAgent = launchNewAgent,
+                                    onOpenStorageFolder = openStorageFolder,
                                 )
+                                DesktopTab.QUEUE -> OrdersQueueScreen(
+                                    orders = orders,
+                                    onOpenInStudio = openFileInStudio,
+                                    onSendToCopilot = sendFileToCopilot,
+                                    onGoToSync = { selectedTab = DesktopTab.SYNC },
+                                )
+                                DesktopTab.STUDIO -> DocumentStudioScreen(
+                                    initialFilePath = studioFilePath,
+                                    onSendToCopilot = sendFileToCopilot,
+                                    onStatusMessage = { statusBanner = it },
+                                )
+                                DesktopTab.FILES -> DesktopFileManagerScreen(
+                                    files = files,
+                                    onToggleMarked = { rec ->
+                                        db.toggleFileMarked(rec.id, !rec.isMarked)
+                                        onRefreshData()
+                                    },
+                                    onOpenInStudio = { rec -> openFileInStudio(rec.storedPath) },
+                                    onSendToCopilot = { rec -> sendFileToCopilot(rec.storedPath) },
+                                    onMessage = { statusBanner = it },
+                                )
+                                DesktopTab.SYNC -> DesktopSyncScreen(
+                                    syncServer = syncServer,
+                                    pairedDevices = pairedDevices,
+                                    storagePath = db.storageDir.absolutePath,
+                                    onStatusMessage = { statusBanner = it },
+                                )
+                                DesktopTab.COPILOT -> CopilotWorkspaceScreen(
+                                    sessions = sessions,
+                                    activeSessionId = activeSessionId,
+                                    currentRole = currentRole,
+                                    manager = manager,
+                                )
+                                DesktopTab.STAFF -> StaffAccessScreen(
+                                    isOwner = currentRole == DesktopRole.SHOP_OWNER,
+                                    profiles = staffProfiles,
+                                    onUpdateProfile = { updated ->
+                                        db.saveStaffProfile(updated)
+                                        onRefreshData()
+                                        statusBanner = "Updated privileges for ${updated.displayName}."
+                                    },
+                                )
+                                DesktopTab.PRINTERS -> PrintersScreen(
+                                    printers = printers,
+                                    onRefresh = {
+                                        printers = runCatching { WindowsPrintService.listPrinters() }.getOrDefault(emptyList())
+                                        statusBanner = "Detected ${printers.size} printer${if (printers.size == 1) "" else "s"}."
+                                    },
+                                )
+                                DesktopTab.AUDIT -> AuditLogScreen(auditLog = auditLog)
                             }
                         }
                     }
                 }
 
-                statusBanner?.let { msg ->
-                    Surface(color = cs.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { statusBanner = null }) { Text("OK") }
-                        }
-                    }
-                }
-
-                activeToast?.let { toast ->
-                    Surface(
-                        color = if (toast.isApprovalNeeded) cs.errorContainer else cs.primaryContainer,
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            selectedTab = DesktopTab.COPILOT
-                            manager.openSessionFromNotification(toast.sessionId)
-                            activeToast = null
-                        },
-                    ) {
-                        Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text("${toast.title}: ${toast.message} (Click to open chat)", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { activeToast = null }) { Text("Dismiss") }
-                        }
-                    }
-                }
-
-                when (selectedTab) {
-                    DesktopTab.QUEUE -> {
-                        Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Orders Queue (Synced Live)", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                            if (orders.isEmpty()) {
-                                Text("No orders synced yet. Pair your phone in the Sync tab to receive live counter orders.", color = cs.onSurfaceVariant)
-                            } else {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(orders, key = { it.id }) { ord ->
-                                        Surface(shape = RoundedCornerShape(12.dp), color = cs.surface, modifier = Modifier.fillMaxWidth()) {
-                                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text("#${ord.pickupCode} · ${ord.fileName}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
-                                                    Text("${ord.customerName} · ${ord.bwPages} B&W, ${ord.colorPages} Color × ${ord.copies} · K${"%.2f".format(ord.totalZmw)} · ${ord.status}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                                }
-                                                if (ord.filePath.isNotBlank()) {
-                                                    Button(onClick = {
-                                                        studioFilePath = ord.filePath
-                                                        selectedTab = DesktopTab.STUDIO
-                                                    }) { Text("Open in Studio") }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    DesktopTab.STUDIO -> DocumentStudioScreen(
-                        initialFilePath = studioFilePath,
-                        onSendToCopilot = { path ->
-                            val s = manager.createSession(role = currentRole, title = File(path).name.take(22), attachedFilePath = path)
-                            manager.openSessionFromNotification(s.id)
-                            selectedTab = DesktopTab.COPILOT
-                        },
-                        onStatusMessage = { statusBanner = it },
-                    )
-                    DesktopTab.FILES -> DesktopFileManagerScreen(
-                        files = files,
-                        onToggleMarked = { rec ->
-                            db.toggleFileMarked(rec.id, !rec.isMarked)
-                            onRefreshData()
-                        },
-                        onOpenInStudio = { rec ->
-                            studioFilePath = rec.storedPath
-                            selectedTab = DesktopTab.STUDIO
-                        },
-                        onSendToCopilot = { rec ->
-                            val s = manager.createSession(role = currentRole, title = rec.fileName.take(22), attachedFilePath = rec.storedPath)
-                            manager.openSessionFromNotification(s.id)
-                            selectedTab = DesktopTab.COPILOT
-                        },
-                        onMessage = { statusBanner = it },
-                    )
-                    DesktopTab.SYNC -> DesktopSyncScreen(
-                        syncServer = syncServer,
-                        pairedDevices = pairedDevices,
-                        storagePath = db.storageDir.absolutePath,
-                    )
-                    DesktopTab.STAFF -> StaffAccessScreen(
-                        isOwner = currentRole == DesktopRole.SHOP_OWNER,
-                        profiles = staffProfiles,
-                        onUpdateProfile = { updated ->
-                            db.saveStaffProfile(updated)
-                            onRefreshData()
-                            statusBanner = "Updated privileges for ${updated.displayName}."
-                        },
-                    )
-                    DesktopTab.COPILOT -> {
-                        val active = sessions.firstOrNull { it.id == activeSessionId && !it.minimized }
-                            ?: sessions.firstOrNull { !it.minimized }
-                        if (active == null) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("All Copilot agents are minimized in the Live Agents bar below.", color = cs.onSurfaceVariant)
-                                    Button(onClick = { manager.createSession(role = currentRole) }) { Text("Open New Copilot Agent") }
-                                }
-                            }
-                        } else {
-                            CopilotWorkspace(active = active, manager = manager)
-                        }
-                    }
-                    DesktopTab.PRINTERS -> {
-                        Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Detected Windows Printers", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                                OutlinedButton(onClick = { printers = runCatching { WindowsPrintService.listPrinters() }.getOrDefault(emptyList()) }) { Text("Refresh") }
-                            }
-                            if (printers.isEmpty()) {
-                                Text("No system printers detected yet. Connect a USB or Wi-Fi printer and click Refresh.", color = cs.onSurfaceVariant)
-                            } else {
-                                printers.forEach { p ->
-                                    Surface(shape = RoundedCornerShape(12.dp), color = cs.surface, modifier = Modifier.fillMaxWidth()) {
-                                        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Column {
-                                                Text(p.name, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
-                                                Text("Color: ${if (p.supportsColor) "Yes" else "B&W only"} · Duplex: ${if (p.supportsDuplex) "Yes" else "Manual"}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                                            }
-                                            if (p.isDefault) Text("Default", style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    DesktopTab.AUDIT -> {
-                        Column(modifier = Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Copilot Action Audit Log", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                            if (auditLog.isEmpty()) {
-                                Text("No Copilot tool actions executed yet.", color = cs.onSurfaceVariant)
-                            } else {
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(auditLog) { entry ->
-                                        Surface(shape = RoundedCornerShape(10.dp), color = cs.surface, modifier = Modifier.fillMaxWidth()) {
-                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text("${entry.toolName} · ${entry.decision} · ${entry.operatorRole.label}", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = cs.primary)
-                                                Text(entry.summary, style = MaterialTheme.typography.bodySmall)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                HorizontalDivider(color = t.hairline)
+                PrintEasyWindowStatusBar(
+                    isServerRunning = isServerRunning,
+                    lanUrl = syncServer.pairingUrl(),
+                    pairedCount = pairedDevices.size,
+                    printerCount = printers.size,
+                    filesCount = files.size,
+                    storageDir = db.storageDir,
+                    onOpenStorageFolder = openStorageFolder,
+                    sessions = sessions,
+                    activeSessionId = activeSessionId,
+                    onOpenSession = { sid ->
+                        selectedTab = DesktopTab.COPILOT
+                        manager.openSessionFromNotification(sid)
+                    },
+                    onNewAgent = launchNewAgent,
+                )
             }
         }
-    }
-}
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CopilotWorkspace(
-    active: com.printeasy.desktop.copilot.CopilotSessionState,
-    manager: CopilotSessionManager,
-) {
-    val cs = MaterialTheme.colorScheme
-    var draft by remember(active.id) { mutableStateOf("") }
-    val maxPerms = remember(active.role) { CopilotPermission.roleMaximum(active.role) }
-
-    Row(modifier = Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Surface(shape = RoundedCornerShape(16.dp), color = cs.surface, modifier = Modifier.weight(1.7f).fillMaxHeight()) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text(active.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                        Text("${active.role.label} · ${active.statusDetail}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(onClick = {
-                            val picker = FileDialog(null as Frame?, "Select Document", FileDialog.LOAD)
-                            picker.isVisible = true
-                            if (picker.directory != null && picker.file != null) {
-                                val selected = File(picker.directory, picker.file)
-                                val ext = selected.extension.lowercase()
-                                val workingFile = if (ext in setOf("doc", "docx", "ppt", "pptx", "xls", "xlsx")) {
-                                    WindowsPrintService.convertOfficeToPdfIfAvailable(selected, File(System.getProperty("java.io.tmpdir"), "printeasy_converted")) ?: selected
-                                } else selected
-                                manager.attachFile(active.id, workingFile.absolutePath)
-                            }
-                        }) {
-                            Icon(Icons.Rounded.AttachFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (active.attachedFilePath != null) "Change File" else "Attach File")
-                        }
-                        IconButton(onClick = { manager.minimizeSession(active.id) }) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "Minimize to background")
-                        }
-                    }
-                }
-                active.attachedFilePath?.let { path ->
-                    Surface(shape = RoundedCornerShape(10.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.Description, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
-                            Text(File(path).name, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                HorizontalDivider()
-                LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(active.messages, key = { it.id }) { msg ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start) {
-                            Surface(shape = RoundedCornerShape(14.dp), color = if (msg.isUser) cs.primaryContainer else cs.surfaceVariant, modifier = Modifier.fillMaxWidth(0.84f)) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(msg.text, style = MaterialTheme.typography.bodyMedium)
-                                    val pending = msg.pendingAction
-                                    if (pending != null && active.pendingApproval?.id == pending.id) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(onClick = { manager.approvePendingAction(active.id) }) { Text("Approve & Print") }
-                                            OutlinedButton(onClick = { manager.rejectPendingAction(active.id) }) { Text("Cancel") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(value = draft, onValueChange = { draft = it }, placeholder = { Text("e.g. Print only pages covering cell biology, double-sided…") }, singleLine = true, modifier = Modifier.weight(1f))
-                    Button(
-                        onClick = {
-                            val text = draft.trim()
-                            if (text.isNotEmpty()) {
-                                draft = ""
-                                manager.submitPrompt(active.id, text)
-                            }
-                        },
-                        modifier = Modifier.height(52.dp),
-                    ) { Icon(Icons.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(18.dp)) }
-                }
-            }
-        }
-        Surface(shape = RoundedCornerShape(16.dp), color = cs.surface, modifier = Modifier.weight(0.95f).fillMaxHeight()) {
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item {
-                    Text("Agent Autonomy", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AutonomyMode.entries.forEach { mode ->
-                            FilterChip(selected = active.mode == mode, onClick = { manager.updateMode(active.id, mode) }, label = { Text(mode.label) })
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(active.mode.description, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider()
-                }
-                item {
-                    Text("Permissions", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                    Text("Unchecked actions pause for your approval.", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                }
-                items(maxPerms.toList()) { perm ->
-                    Row(modifier = Modifier.fillMaxWidth().clickable { manager.togglePermission(active.id, perm, perm !in active.allowedPermissions) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = perm in active.allowedPermissions, onCheckedChange = { manager.togglePermission(active.id, perm, it) })
-                        Column {
-                            Text(perm.label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium))
-                            if (perm.highImpact) Text("High impact", style = MaterialTheme.typography.labelSmall, color = cs.error)
-                        }
-                    }
-                }
-                item {
-                    HorizontalDivider()
-                    Spacer(Modifier.height(6.dp))
-                    Text("Autopilot Safety Caps", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                    Text(
-                        "• Max auto-print: ${active.safetyCaps.maxAutoPrintPages} pages\n• Max auto total: K${"%.2f".format(active.safetyCaps.maxAutoPrintTotalZmw)}\n• Color approval above: ${active.safetyCaps.requireApprovalForColorAbovePages} pages\n• Pre-spool cancel window: ${active.safetyCaps.preSpoolCancelSeconds}s",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-            }
+        // Raycast-style Ctrl+K Command Palette Overlay
+        if (commandPaletteOpen) {
+            CommandPaletteOverlay(
+                visibleTabs = visibleTabs,
+                files = files,
+                orders = orders,
+                onNavigate = { selectedTab = it },
+                onOpenFileInStudio = openFileInStudio,
+                onNewCopilotAgent = launchNewAgent,
+                onSetTheme = onSetTheme,
+                onOpenStorageFolder = openStorageFolder,
+                onDismiss = { onSetCommandPaletteOpen(false) },
+            )
         }
     }
 }

@@ -4,6 +4,34 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.domain.ShopPricing
 
+/**
+ * Single source of truth for the hosted Print Easy customer web app URL.
+ * Rejects stale/placeholder domains (e.g. unowned printeasy.app) that may
+ * still exist in older Room rows or Firestore documents.
+ */
+const val OFFICIAL_PRINT_EASY_WEB_URL = "https://gen-lang-client-0139158060.web.app"
+
+fun resolveOnlineWebBaseUrl(raw: String?): String {
+    val trimmed = raw?.trim().orEmpty().trimEnd('/')
+    if (trimmed.isBlank()) return OFFICIAL_PRINT_EASY_WEB_URL
+    val lower = trimmed.lowercase()
+    if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+        return OFFICIAL_PRINT_EASY_WEB_URL
+    }
+    val blockedStaleHosts = listOf(
+        "printeasy.app",
+        "print-easy.app",
+        "example.com",
+        "your-domain",
+        "localhost",
+        "127.0.0.1",
+    )
+    if (blockedStaleHosts.any { lower.contains(it) }) {
+        return OFFICIAL_PRINT_EASY_WEB_URL
+    }
+    return trimmed
+}
+
 @Entity(tableName = "shops")
 data class ShopEntity(
     @PrimaryKey val id: String,
@@ -65,13 +93,20 @@ data class ShopEntity(
     val deliveryBaseKm: Double = 2.0,
     val deliveryExtraPerKm: Double = 5.0,
     val deliveryFreeAbove: Double = 0.0,
-    val onlineWebBaseUrl: String = "https://gen-lang-client-0139158060.web.app",
+    val onlineWebBaseUrl: String = OFFICIAL_PRINT_EASY_WEB_URL,
     val subscriptionStatus: String = "active", // trial | active | expiring | expired (defaults active/Pro Studio for testing)
     val subscriptionExpiresAtMillis: Long = 0L,
     val moderationStatus: String = "active", // active | warned | suspended
     val updatedAtMillis: Long = System.currentTimeMillis(),
 ) {
-    fun onlineShopUrl(): String = "${onlineWebBaseUrl.trimEnd('/')}/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+    fun onlineShopUrl(): String {
+        val base = resolveOnlineWebBaseUrl(onlineWebBaseUrl)
+        return if (shopCode.isNotBlank()) {
+            "$base/?shop=${java.net.URLEncoder.encode(shopCode, "UTF-8")}"
+        } else {
+            base
+        }
+    }
 
     fun smartQrUrl(lanUrl: String?): String {
         val base = onlineShopUrl()
