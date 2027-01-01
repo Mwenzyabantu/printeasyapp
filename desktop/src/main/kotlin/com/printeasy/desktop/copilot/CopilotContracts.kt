@@ -10,7 +10,7 @@ enum class DesktopRole(val label: String) {
     SHOP_OWNER("Shop Owner"),
     STAFF("Staff"),
     FOUNDER("Founder"),
-    CUSTOMER("Customer (Future)"),
+    CUSTOMER("Customer"),
 }
 
 /**

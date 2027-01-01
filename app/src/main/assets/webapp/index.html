@@ -39,6 +39,7 @@
       <div class="nav-center">
         <a class="nav-link" href="/" data-nav="/">Print Shops</a>
         <a class="nav-link" href="/orders" data-nav="/orders">My Orders</a>
+        <a class="nav-link" href="/files" data-nav="/files">Cloud Files</a>
       </div>
 
       <div class="nav-right">
@@ -51,7 +52,7 @@
     </nav>
   </header>
 
-  <!-- Main Website Canvas -->
+  <!-- Main Responsive Canvas (single-column on mobile, wide multi-column grid on PC) -->
   <main id="app" class="page-canvas">
     <div class="glass-loader">
       <div class="spinner"></div>
@@ -66,12 +67,12 @@
       <span class="footer-sep">·</span>
       <span>Direct Shop Wi-Fi &amp; Online Printing</span>
       <span class="footer-sep">·</span>
-      <span>No file size cap on counter Wi-Fi</span>
+      <span>Supabase Cloud Storage Ready</span>
     </div>
   </footer>
 
-  <!-- Mobile Floating Glass Dock -->
-  <nav class="mobile-dock" aria-label="Mobile navigation">
+  <!-- Mobile Floating Glass Dock (phone viewport only) -->
+  <nav class="mobile-dock mobile-dock-3" aria-label="Mobile navigation">
     <a class="dock-item" href="/" data-nav="/">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -86,11 +87,18 @@
       </svg>
       <span>Orders</span>
     </a>
+    <a class="dock-item" href="/files" data-nav="/files">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+      </svg>
+      <span>Files</span>
+    </a>
   </nav>
 
   <div id="chatModalHost"></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="/supabase-config.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
   <script type="module" src="/app.js"></script>
 </body>

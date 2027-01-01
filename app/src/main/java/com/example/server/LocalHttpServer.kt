@@ -341,8 +341,10 @@ class LocalHttpServer(
                 }
             }
 
-            (method == "GET" || method == "HEAD") && path == "/app.js" && assetProvider != null -> {
-                val js = assetProvider.invoke("webapp/app.js")
+            (method == "GET" || method == "HEAD") && (
+                path == "/app.js" || path == "/supabase-config.js" || path == "/supabase-storage.js"
+                ) && assetProvider != null -> {
+                val js = assetProvider.invoke("webapp$path")
                 if (js != null) {
                     writeBytesResponse(output, 200, "OK", "application/javascript; charset=utf-8", js, isHead)
                     onRequestLogged(method, path, clientIp, 200)
@@ -367,7 +369,7 @@ class LocalHttpServer(
 
             (method == "GET" || method == "HEAD") && (
                 path == "/" || path == "/index.html" || path == "/in-shop" ||
-                    path == "/orders" || path.startsWith("/shop/")
+                    path == "/orders" || path == "/files" || path.startsWith("/shop/")
                 ) -> {
                 val webIndex = assetProvider?.invoke("webapp/index.html")
                 if (webIndex != null) {

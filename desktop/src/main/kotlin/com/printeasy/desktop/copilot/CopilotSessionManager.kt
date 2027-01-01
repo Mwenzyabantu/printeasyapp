@@ -19,12 +19,17 @@ import kotlin.math.roundToLong
 
 /**
  * Manages multiple parallel PrintEasy Copilot instances running simultaneously.
- * Operators can minimize any session while it scans/prepares/prints in the background,
- * and click incoming notifications to jump straight back to that exact session.
+ * Supports session-scoped overrides AND persistent daily defaults (mode, permissions,
+ * safety caps, pricing rates, and user-chosen printers).
  */
 class CopilotSessionManager(
-    private val defaultBwRateZmw: Double = 1.5,
-    private val defaultColorRateZmw: Double = 5.0,
+    @Volatile var defaultBwRateZmw: Double = 1.5,
+    @Volatile var defaultColorRateZmw: Double = 5.0,
+    @Volatile var defaultBwPrinterName: String? = null,
+    @Volatile var defaultColorPrinterName: String? = null,
+    @Volatile var defaultMode: AutonomyMode = AutonomyMode.INTERACTIVE,
+    @Volatile var defaultSafetyCaps: SafetyCaps = SafetyCaps(),
+    @Volatile var defaultCustomPermissions: Set<CopilotPermission>? = null,
 ) {
     private val rootScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -40,26 +45,51 @@ class CopilotSessionManager(
     private val _notifications = MutableSharedFlow<CopilotNotificationEvent>(extraBufferCapacity = 32)
     val notifications: SharedFlow<CopilotNotificationEvent> = _notifications.asSharedFlow()
 
+    fun updateDailyDefaults(
+        bwRateZmw: Double = defaultBwRateZmw,
+        colorRateZmw: Double = defaultColorRateZmw,
+        bwPrinterName: String? = defaultBwPrinterName,
+        colorPrinterName: String? = defaultColorPrinterName,
+        mode: AutonomyMode = defaultMode,
+        safetyCaps: SafetyCaps = defaultSafetyCaps,
+        customPermissions: Set<CopilotPermission>? = defaultCustomPermissions,
+    ) {
+        defaultBwRateZmw = bwRateZmw
+        defaultColorRateZmw = colorRateZmw
+        defaultBwPrinterName = bwPrinterName?.takeIf { it.isNotBlank() }
+        defaultColorPrinterName = colorPrinterName?.takeIf { it.isNotBlank() }
+        defaultMode = mode
+        defaultSafetyCaps = safetyCaps
+        defaultCustomPermissions = customPermissions
+    }
+
     fun createSession(
         role: DesktopRole,
-        title: String = "Copilot #${_sessions.value.size + 1}",
-        mode: AutonomyMode = AutonomyMode.INTERACTIVE,
+        title: String = "Chat ${_sessions.value.size + 1}",
+        mode: AutonomyMode = defaultMode,
         attachedFilePath: String? = null,
     ): CopilotSessionState {
+        val roleMax = CopilotPermission.roleMaximum(role)
+        val initialPerms = defaultCustomPermissions
+            ?.intersect(roleMax)
+            ?: CopilotPermission.roleDefaults(role)
         val created = CopilotSessionState(
             title = title,
             role = role,
             mode = mode,
-            allowedPermissions = CopilotPermission.roleDefaults(role),
+            allowedPermissions = initialPerms,
+            safetyCaps = defaultSafetyCaps,
             attachedFilePath = attachedFilePath,
             messages = listOf(
                 CopilotChatMessage(
                     isUser = false,
                     text = when (role) {
                         DesktopRole.FOUNDER ->
-                            "Founder PrintEasy Copilot ready. I only access platform health, subscriptions, disputes, and feedback — never private shop revenues or customer files."
+                            "Ready to help with platform overview and broadcasts."
+                        DesktopRole.CUSTOMER ->
+                            "Attach a file and ask for a page count, quote, or B&W vs Color breakdown."
                         else ->
-                            "PrintEasy Copilot ready (${mode.label} mode). Attach a PDF/Office file and tell me what pages or color settings to use, e.g. \"Print only pages covering cell biology, diagrams in color, double-sided.\""
+                            "Attach a document and tell me what to scan, quote, or print."
                     },
                 ),
             ),
@@ -91,6 +121,12 @@ class CopilotSessionManager(
         }
     }
 
+    fun updateSafetyCaps(sessionId: String, safetyCaps: SafetyCaps) {
+        _sessions.update { list ->
+            list.map { if (it.id == sessionId) it.copy(safetyCaps = safetyCaps) else it }
+        }
+    }
+
     fun togglePermission(sessionId: String, permission: CopilotPermission, enabled: Boolean) {
         _sessions.update { list ->
             list.map { session ->
@@ -109,23 +145,19 @@ class CopilotSessionManager(
         }
     }
 
-    /**
-     * Submits a natural-language operator prompt to a single session.
-     * Runs asynchronously so multiple Copilot sessions execute in parallel.
-     */
     fun submitPrompt(sessionId: String, userText: String) {
         val current = _sessions.value.firstOrNull { it.id == sessionId } ?: return
         appendMessage(sessionId, CopilotChatMessage(isUser = true, text = userText))
 
         rootScope.launch {
-            updateStatus(sessionId, CopilotTaskStatus.WORKING, "Understanding request…")
+            updateStatus(sessionId, CopilotTaskStatus.WORKING, "Thinking…")
 
             val filePath = current.attachedFilePath
             if (current.role == DesktopRole.FOUNDER) {
-                delay(400)
+                delay(300)
                 replyAndNotify(
                     sessionId = sessionId,
-                    text = "Founder Analytics agent noted: \"$userText\". Connect Firestore/Gemini credentials in desktop settings to execute live platform queries.",
+                    text = "Noted: \"$userText\". Founder tools stay isolated from shop files and revenue.",
                     status = CopilotTaskStatus.DONE,
                 )
                 return@launch
@@ -134,7 +166,7 @@ class CopilotSessionManager(
             if (filePath.isNullOrBlank()) {
                 replyAndNotify(
                     sessionId = sessionId,
-                    text = "Attach a PDF first (drag & drop onto Document Studio or this chat) so I can inspect its pages, detect color vs B&W, and find specific topics.",
+                    text = "Click + below to attach a PDF so I can count pages, detect color, or prepare a print plan.",
                     status = CopilotTaskStatus.DONE,
                 )
                 return@launch
@@ -144,7 +176,7 @@ class CopilotSessionManager(
             if (!file.exists()) {
                 replyAndNotify(
                     sessionId = sessionId,
-                    text = "Could not find file: ${file.name}. Re-attach it and try again.",
+                    text = "Could not find ${file.name}. Attach it again.",
                     status = CopilotTaskStatus.ERROR,
                 )
                 return@launch
@@ -153,7 +185,7 @@ class CopilotSessionManager(
             runCatching {
                 updateStatus(sessionId, CopilotTaskStatus.WORKING, "Scanning ${file.name}…")
                 val scan = DocumentIntelligenceEngine.scanPdf(file) { cur, total ->
-                    updateStatus(sessionId, CopilotTaskStatus.WORKING, "Scanning page $cur/$total…")
+                    updateStatus(sessionId, CopilotTaskStatus.WORKING, "Page $cur/$total…")
                 }
 
                 val topic = extractTopicQuery(userText)
@@ -172,8 +204,10 @@ class CopilotSessionManager(
                 }
                 val bwPages = targetPages - colorPages.toSet()
 
-                val totalZmw = round2(((bwPages.size * defaultBwRateZmw) + (colorPages.size * defaultColorRateZmw)) * copies)
-                val allColorZmw = round2((targetPages.size * defaultColorRateZmw) * copies)
+                val bwRate = defaultBwRateZmw
+                val colorRate = defaultColorRateZmw
+                val totalZmw = round2(((bwPages.size * bwRate) + (colorPages.size * colorRate)) * copies)
+                val allColorZmw = round2((targetPages.size * colorRate) * copies)
                 val savings = round2((allColorZmw - totalZmw).coerceAtLeast(0.0))
 
                 val plan = PrintPlan(
@@ -185,48 +219,47 @@ class CopilotSessionManager(
                     colorPages = colorPages,
                     copies = copies,
                     duplex = duplex,
+                    bwPrinterName = defaultBwPrinterName,
+                    colorPrinterName = defaultColorPrinterName,
                     estimatedTotalZmw = totalZmw,
                     savingsVsAllColorZmw = savings,
                     summary = buildString {
                         if (topic != null && matches.isNotEmpty()) {
                             append("Matched ${targetPages.size} page(s) for \"$topic\": ${DocumentIntelligenceEngine.formatCompactRanges(targetPages)}.\n")
                         } else if (topic != null) {
-                            append("No exact hits for \"$topic\" — showing full ${scan.totalPages}-page scan instead.\n")
+                            append("No hits for \"$topic\" — full ${scan.totalPages}-page summary:\n")
                         } else {
-                            append("Scanned all ${scan.totalPages} page(s).\n")
+                            append("${scan.totalPages} page(s) scanned.\n")
                         }
-                        append("B&W: ${DocumentIntelligenceEngine.formatCompactRanges(bwPages)} (${bwPages.size}p) · ")
-                        append("Color: ${DocumentIntelligenceEngine.formatCompactRanges(colorPages)} (${colorPages.size}p) · ")
-                        append("Copies: $copies · ${if (duplex) "Double-sided" else "One-sided"}\n")
-                        append("Estimated Total: K%.2f".format(totalZmw))
-                        if (savings > 0.0) append(" (saves K%.2f vs all-color)".format(savings))
+                        append("B&W: ${bwPages.size}p · Color: ${colorPages.size}p · Copies: $copies · ${if (duplex) "2-sided" else "1-sided"}\n")
+                        append("Total: K%.2f".format(totalZmw))
+                        if (savings > 0.0) append(" (saves K%.2f)".format(savings))
                     },
                 )
 
                 logAudit(sessionId, current.role, "build_print_plan", plan.summary.replace('\n', ' '), "READ_ONLY")
 
-                val wantsPrint = userText.contains("print", true)
+                val wantsPrint = userText.contains("print", true) && current.role != DesktopRole.CUSTOMER
                 val updatedSession = _sessions.value.firstOrNull { it.id == sessionId } ?: current
                 val decision = if (wantsPrint) {
                     PermissionGate.evaluate(updatedSession, CopilotPermission.TRIGGER_PRINT_JOB, plan)
                 } else {
-                    PermissionDecision.Deny("Plan only — user did not ask to print yet.")
+                    PermissionDecision.Deny("Plan only.")
                 }
 
                 when {
                     wantsPrint && decision is PermissionDecision.AllowAuto -> {
-                        updateStatus(
-                            sessionId,
-                            CopilotTaskStatus.WORKING,
-                            "Autopilot printing in ${updatedSession.safetyCaps.preSpoolCancelSeconds}s…",
-                        )
-                        delay(updatedSession.safetyCaps.preSpoolCancelSeconds * 1000L)
+                        val wait = updatedSession.safetyCaps.preSpoolCancelSeconds
+                        if (wait > 0) {
+                            updateStatus(sessionId, CopilotTaskStatus.WORKING, "Printing in ${wait}s…")
+                            delay(wait * 1000L)
+                        }
                         executePrintPlan(sessionId, plan, "AUTO_RUN")
                     }
                     wantsPrint && decision is PermissionDecision.RequireApproval -> {
                         val req = CopilotActionRequest(
                             permission = CopilotPermission.TRIGGER_PRINT_JOB,
-                            title = "Approve Print Job · ${file.name}",
+                            title = "Approve print · ${file.name}",
                             detail = plan.summary,
                             reasonRequiredApproval = decision.reason,
                             printPlan = plan,
@@ -234,7 +267,7 @@ class CopilotSessionManager(
                         setPendingApproval(sessionId, req)
                         replyAndNotify(
                             sessionId = sessionId,
-                            text = "${plan.summary}\n\nWaiting for approval: ${decision.reason}",
+                            text = "${plan.summary}\n\n${decision.reason}",
                             status = CopilotTaskStatus.WAITING_APPROVAL,
                             printPlan = plan,
                             pendingAction = req,
@@ -253,7 +286,7 @@ class CopilotSessionManager(
             }.onFailure { err ->
                 replyAndNotify(
                     sessionId = sessionId,
-                    text = "Failed to analyze ${file.name}: ${err.message}",
+                    text = "Could not analyze ${file.name}: ${err.message}",
                     status = CopilotTaskStatus.ERROR,
                 )
             }
@@ -275,27 +308,27 @@ class CopilotSessionManager(
         val req = session.pendingApproval ?: return
         setPendingApproval(sessionId, null)
         logAudit(sessionId, session.role, "trigger_print_job", req.title, "DENIED")
-        appendMessage(sessionId, CopilotChatMessage(isUser = false, text = "Cancelled print job — nothing was sent to the printer."))
+        appendMessage(sessionId, CopilotChatMessage(isUser = false, text = "Cancelled — nothing was printed."))
         updateStatus(sessionId, CopilotTaskStatus.IDLE, "Cancelled")
     }
 
     private suspend fun executePrintPlan(sessionId: String, plan: PrintPlan, decisionTag: String) {
         val session = _sessions.value.firstOrNull { it.id == sessionId } ?: return
-        updateStatus(sessionId, CopilotTaskStatus.WORKING, "Sending to Windows Print Spooler…")
+        updateStatus(sessionId, CopilotTaskStatus.WORKING, "Printing…")
         val result = WindowsPrintService.printSmartSplit(
             pdfFile = File(plan.documentPath),
             bwPages = plan.bwPages,
             colorPages = plan.colorPages,
             copies = plan.copies,
             duplex = if (plan.duplex) DuplexOption.LONG_EDGE else DuplexOption.ONE_SIDED,
-            bwPrinterName = plan.bwPrinterName,
-            colorPrinterName = plan.colorPrinterName,
+            bwPrinterName = plan.bwPrinterName ?: defaultBwPrinterName,
+            colorPrinterName = plan.colorPrinterName ?: defaultColorPrinterName,
         )
         result.onSuccess { msgs ->
             logAudit(sessionId, session.role, "trigger_print_job", msgs.joinToString(" | "), decisionTag)
             replyAndNotify(
                 sessionId = sessionId,
-                text = "Print job spooled:\n• ${msgs.joinToString("\n• ")}",
+                text = "Sent to printer:\n• ${msgs.joinToString("\n• ")}",
                 status = CopilotTaskStatus.DONE,
                 printPlan = plan,
             )
@@ -303,7 +336,7 @@ class CopilotSessionManager(
             logAudit(sessionId, session.role, "trigger_print_job", "Failed: ${err.message}", decisionTag)
             replyAndNotify(
                 sessionId = sessionId,
-                text = "Could not spool print job: ${err.message}",
+                text = "Print failed: ${err.message}",
                 status = CopilotTaskStatus.ERROR,
                 printPlan = plan,
             )
@@ -311,14 +344,11 @@ class CopilotSessionManager(
     }
 
     private fun extractTopicQuery(prompt: String): String? {
-        val patterns = listOf(
-            Regex("(?:about|on|covering|mentioning|containing|having information on|with info on)\\s+([a-zA-Z0-9\\s]{3,40}?)(?:[,.;]|\\band\\b|\\bin color\\b|\\bin b&w\\b|\\bdouble|\\bquote|$)", RegexOption.IGNORE_CASE),
+        val regex = Regex(
+            "(?:about|on|covering|mentioning|containing|having information on|with info on)\\s+([a-zA-Z0-9\\s]{3,40}?)(?:[,.;]|\\band\\b|\\bin color\\b|\\bin b&w\\b|\\bdouble|\\bquote|$)",
+            RegexOption.IGNORE_CASE,
         )
-        for (regex in patterns) {
-            val match = regex.find(prompt)?.groupValues?.getOrNull(1)?.trim()
-            if (!match.isNullOrBlank()) return match
-        }
-        return null
+        return regex.find(prompt)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
     }
 
     private fun extractCopies(prompt: String): Int {
@@ -379,12 +409,12 @@ class CopilotSessionManager(
         updateStatus(
             sessionId,
             status,
-            if (isApproval) "Needs approval" else if (status == CopilotTaskStatus.DONE) "Completed" else "Error",
+            if (isApproval) "Needs approval" else if (status == CopilotTaskStatus.DONE) "Ready" else "Error",
         )
         _notifications.emit(
             CopilotNotificationEvent(
                 sessionId = sessionId,
-                title = if (isApproval) "Approval Needed · ${session.title}" else "PrintEasy Copilot · ${session.title}",
+                title = if (isApproval) "Approve print · ${session.title}" else session.title,
                 message = text.lineSequence().firstOrNull().orEmpty().take(120),
                 isApprovalNeeded = isApproval,
             ),

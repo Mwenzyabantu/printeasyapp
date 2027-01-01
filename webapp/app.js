@@ -1,6 +1,12 @@
-// Unified Print Easy Web App — minimal modern dashboard
+// Unified Print Easy Web App — responsive PC grid / mobile single-column studio
 // Works identically online (Firebase Hosting) and 100% offline over Shop Wi-Fi LAN.
 // Firebase SDK loads dynamically ONLY in Online mode so walk-in LAN users need zero data.
+import {
+  deleteSupabaseFile,
+  getSupabaseConfig,
+  listSupabaseFiles,
+  uploadSupabaseFile,
+} from "./supabase-storage.js";
 
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyB-0CeTOvYXvkUcaeNzjQr7SjMHJLucBg4",
@@ -731,30 +737,60 @@ function renderHome() {
     return;
   }
 
+  const onlineCount = shopsCache.filter((s) => computeLiveStatus(s).open !== false).length;
+  const savedOrdersCount = getSavedOrderRefs().length;
+  const sbCfg = getSupabaseConfig();
+
   appEl.innerHTML = `
     <div class="view-enter">
-      <section class="hero-stage">
-        <span class="hero-eyebrow"><span class="beacon-dot"></span>Instant Counter &amp; Online Printing</span>
-        <h1 class="hero-title">Print any file, <span class="accent">skip the queue.</span></h1>
-        <p class="hero-sub">Pick a nearby studio, preview transparent rates, and send documents online or directly over Shop Wi-Fi with zero file-size cap.</p>
+      <div class="desktop-home-bento">
+        <section class="hero-stage">
+          <span class="hero-eyebrow"><span class="beacon-dot"></span>Instant Counter &amp; Online Printing</span>
+          <h1 class="hero-title">Print any file, <span class="accent">skip the queue.</span></h1>
+          <p class="hero-sub">Pick a nearby studio, preview transparent rates, and send documents online or directly over Shop Wi-Fi with zero file-size cap.</p>
 
-        <div class="hero-search-bar">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left:10px;color:var(--muted);flex-shrink:0" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input id="searchInput" type="search" placeholder="Search shop name, code, or landmark…" value="${esc(searchQuery)}" />
-          <button id="gpsBtn" class="btn ${userCoords && !anchorPlace ? "btn-secondary" : "btn-outline"} btn-sm" type="button">${userCoords && !anchorPlace ? "Near Me ✓" : "Near Me"}</button>
-          <button id="placeToggleBtn" class="btn ${showPlacePanel || anchorPlace ? "btn-secondary" : "btn-outline"} btn-sm" type="button">${anchorPlace ? esc(anchorPlace.label) : "By Place"}</button>
-          <button id="mapToggleBtn" class="btn ${showMap ? "btn-primary" : "btn-outline"} btn-sm" type="button">${showMap ? "Hide Map" : "Map"}</button>
-        </div>
+          <div class="hero-search-bar">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-left:10px;color:var(--muted);flex-shrink:0" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="searchInput" type="search" placeholder="Search shop name, code, or landmark…" value="${esc(searchQuery)}" />
+            <button id="gpsBtn" class="btn ${userCoords && !anchorPlace ? "btn-secondary" : "btn-outline"} btn-sm" type="button">${userCoords && !anchorPlace ? "Near Me ✓" : "Near Me"}</button>
+            <button id="placeToggleBtn" class="btn ${showPlacePanel || anchorPlace ? "btn-secondary" : "btn-outline"} btn-sm" type="button">${anchorPlace ? esc(anchorPlace.label) : "By Place"}</button>
+            <button id="mapToggleBtn" class="btn ${showMap ? "btn-primary" : "btn-outline"} btn-sm" type="button">${showMap ? "Hide Map" : "Map"}</button>
+          </div>
 
-        <div class="hero-proof">
-          <span><i></i>No 25 MB upload limit on Wi-Fi</span>
-          <span><i></i>Auto Shop Wi-Fi detection</span>
-          <span><i></i>Live chat &amp; 4-digit pickup code</span>
-        </div>
-      </section>
+          <div class="hero-proof">
+            <span><i></i>No 25 MB limit on Wi-Fi</span>
+            <span><i></i>Auto Shop Wi-Fi detection</span>
+            <span><i></i>Live chat &amp; 4-digit pickup code</span>
+          </div>
+        </section>
+
+        <aside class="home-side-panel">
+          <div class="home-stat-tile">
+            <span class="stat-label">Listed Shops</span>
+            <span class="stat-val">${shopsCache.length}</span>
+            <span class="stat-sub">${onlineCount} active now</span>
+          </div>
+          <div class="home-stat-tile">
+            <span class="stat-label">My Orders</span>
+            <span class="stat-val">${savedOrdersCount}</span>
+            <span class="stat-sub"><a href="/orders" data-nav="/orders" style="color:var(--primary);text-decoration:none;font-weight:600">Track live →</a></span>
+          </div>
+          <div class="home-stat-tile span-2" style="gap:8px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="stat-label">Cloud File Vault</span>
+              <span class="badge ${sbCfg.configured ? "open" : "lunch"}">${sbCfg.configured ? "Supabase Connected" : "Setup Ready"}</span>
+            </div>
+            <p class="muted" style="margin:0;font-size:12px;line-height:1.4">Keep documents synced across phone, PC, and web using free Supabase Storage instead of paid Firebase Storage.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-secondary btn-sm" href="/files" data-nav="/files">Open Cloud Files →</a>
+              <a class="btn btn-outline btn-sm" href="/orders" data-nav="/orders">Orders</a>
+            </div>
+          </div>
+        </aside>
+      </div>
 
       ${showPlacePanel ? `
         <div class="glass-card place-panel">
@@ -1012,28 +1048,43 @@ function renderShopDetail(shopCode) {
       ${!isDirectLanHost ? `<a class="back-link" href="/" data-nav="/">← All shops</a>` : ""}
       <div id="lanBannerHost">${buildLanBannerHtml(shop)}</div>
 
-      <div class="glass-card" style="margin-bottom:14px">
-        <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-          ${logoHtml(shop, true)}
-          <div style="flex:1;min-width:180px">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <h1 style="margin:0;font-family:var(--font-display);font-size:22px;font-weight:800;letter-spacing:-0.025em">${esc(shop.name)}</h1>
-              <span class="badge ${st.cls}"><span class="dot"></span>${esc(st.label)}</span>
-              ${shop.isVerified ? `<span class="badge open">✓ Verified</span>` : ""}
+      <div class="shop-detail-grid">
+        <aside class="glass-card shop-summary-card">
+          <div style="display:flex;gap:14px;align-items:center">
+            ${logoHtml(shop, true)}
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <h1 style="margin:0;font-family:var(--font-display);font-size:20px;font-weight:800;letter-spacing:-0.025em">${esc(shop.name)}</h1>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px">
+                <span class="badge ${st.cls}"><span class="dot"></span>${esc(st.label)}</span>
+                ${shop.isVerified ? `<span class="badge open">✓ Verified</span>` : ""}
+                <span class="mono-tag">#${esc(shop.shopCode)}</span>
+              </div>
             </div>
-            <p class="muted" style="margin:5px 0 0">${esc(shop.landmarkDirections || shop.location || "Location pinned on map")} · <span class="mono-tag">#${esc(shop.shopCode)}</span></p>
           </div>
-          <button id="startPrintBtn" class="btn btn-primary" type="button" style="min-width:162px">${!isDirectLanHost && !currentUser ? "Sign in & Print →" : "Send Print Job →"}</button>
+
+          <p class="muted" style="margin:0;font-size:13px;line-height:1.45">${esc(shop.landmarkDirections || shop.location || "Location pinned on map")}</p>
+
+          <button id="startPrintBtn" class="btn btn-primary" type="button" style="width:100%">${!isDirectLanHost && !currentUser ? "Sign in & Print →" : "Send Print Job →"}</button>
+
+          <div class="summary-list" style="margin-bottom:0">
+            <div class="summary-row"><span>Hours</span><strong>${esc(shop.openingHours || "Open daily")}</strong></div>
+            <div class="summary-row"><span>Payments</span><strong>${esc(payments.map(([, l]) => l).join(", ") || "Cash")}</strong></div>
+            ${shop.deliveryAvailable ? `<div class="summary-row"><span>Delivery</span><strong>Available</strong></div>` : ""}
+          </div>
+        </aside>
+
+        <div>
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn ${activeShopTab === "rates" ? "active" : ""}" data-tab="rates">Services &amp; Rates</button>
+            <button type="button" class="tab-btn ${activeShopTab === "info" ? "active" : ""}" data-tab="info">Info &amp; Hours</button>
+            ${!isDirectLanHost ? `<button type="button" class="tab-btn ${activeShopTab === "reviews" ? "active" : ""}" data-tab="reviews">Reviews</button>` : ""}
+          </div>
+
+          <div class="glass-card" id="shopTabPanel"></div>
         </div>
       </div>
-
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab-btn ${activeShopTab === "rates" ? "active" : ""}" data-tab="rates">Services &amp; Rates</button>
-        <button type="button" class="tab-btn ${activeShopTab === "info" ? "active" : ""}" data-tab="info">Info &amp; Hours</button>
-        ${!isDirectLanHost ? `<button type="button" class="tab-btn ${activeShopTab === "reviews" ? "active" : ""}" data-tab="reviews">Reviews</button>` : ""}
-      </div>
-
-      <div class="glass-card" id="shopTabPanel"></div>
     </div>
   `;
 
@@ -1314,8 +1365,10 @@ function renderPrintWizard(shop, payments) {
     `;
   }
 
+  const asideFinishing = Object.entries(ws.finishing || {}).filter(([, v]) => v).map(([k]) => CAPABILITY_LABELS[k] || k).join(", ") || "None";
+
   appEl.innerHTML = `
-    <div class="wizard-shell view-enter">
+    <div class="wizard-grid-shell view-enter">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
         <button id="exitWizardBtn" class="back-link" type="button" style="cursor:pointer;margin:0">← ${esc(shop.name)}</button>
         <span class="badge neutral">Step ${ws.step} of 4</span>
@@ -1323,26 +1376,49 @@ function renderPrintWizard(shop, payments) {
 
       <div id="lanBannerHost">${buildLanBannerHtml(shop)}</div>
 
-      <div class="glass-card">
-        <div class="stepper">
-          ${steps.map((s) => `
-            <div class="step-item ${s.n === ws.step ? "active" : s.n < ws.step ? "done" : ""}">
-              <div class="step-bar"></div>
-              <span>${esc(s.label)}</span>
-            </div>
-          `).join("")}
+      <div class="wizard-two-col">
+        <div class="glass-card">
+          <div class="stepper">
+            ${steps.map((s) => `
+              <div class="step-item ${s.n === ws.step ? "active" : s.n < ws.step ? "done" : ""}">
+                <div class="step-bar"></div>
+                <span>${esc(s.label)}</span>
+              </div>
+            `).join("")}
+          </div>
+
+          <div id="wizardBody" class="${wizardDir === "back" ? "step-enter-back" : "step-enter"}">${bodyHtml}</div>
+
+          <div class="wizard-foot">
+            <button type="button" id="wizBackBtn" class="btn btn-outline" ${ws.submitting ? "disabled" : ""}>
+              ${ws.step === 1 ? "Cancel" : "← Back"}
+            </button>
+            ${ws.step < 4
+              ? `<button type="button" id="wizNextBtn" class="btn btn-primary">Next →</button>`
+              : `<button type="button" id="wizSubmitBtn" class="btn btn-primary" ${ws.submitting ? "disabled" : ""}>${ws.submitting ? "Sending…" : lanOn && (ws.files || []).length ? ((ws.files || []).length > 1 ? `Upload ${ws.files.length} Files` : "Upload & Print") : ((ws.files || []).length > 1 ? `Submit ${ws.files.length} Orders` : "Submit Print Order")}</button>`}
+          </div>
         </div>
 
-        <div id="wizardBody" class="${wizardDir === "back" ? "step-enter-back" : "step-enter"}">${bodyHtml}</div>
-
-        <div class="wizard-foot">
-          <button type="button" id="wizBackBtn" class="btn btn-outline" ${ws.submitting ? "disabled" : ""}>
-            ${ws.step === 1 ? "Cancel" : "← Back"}
-          </button>
-          ${ws.step < 4
-            ? `<button type="button" id="wizNextBtn" class="btn btn-primary">Next →</button>`
-            : `<button type="button" id="wizSubmitBtn" class="btn btn-primary" ${ws.submitting ? "disabled" : ""}>${ws.submitting ? "Sending…" : lanOn && (ws.files || []).length ? ((ws.files || []).length > 1 ? `Upload ${ws.files.length} Files` : "Upload & Print") : ((ws.files || []).length > 1 ? `Submit ${ws.files.length} Orders` : "Submit Print Order")}</button>`}
-        </div>
+        <aside class="wizard-aside glass-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+            <strong style="font-family:var(--font-display);font-size:15px">Live Job Summary</strong>
+            <span class="badge ${lanOn ? "lan" : "dist"}">${lanOn ? "Wi-Fi Free" : "Online"}</span>
+          </div>
+          <div class="summary-list">
+            <div class="summary-row"><span>Studio</span><strong>${esc(shop.name)}</strong></div>
+            <div class="summary-row"><span>Files</span><strong>${(ws.files || []).length || (ws.fileName ? 1 : 0)}</strong></div>
+            <div class="summary-row"><span>B&amp;W Pages</span><strong>${ws.bwPages}</strong></div>
+            <div class="summary-row"><span>Color Pages</span><strong>${ws.colorPages}</strong></div>
+            <div class="summary-row"><span>Copies</span><strong>${ws.copies}</strong></div>
+            <div class="summary-row"><span>Finishing</span><strong>${esc(asideFinishing)}</strong></div>
+            <div class="summary-row"><span>Delivery</span><strong>${ws.deliveryMethod === "delivery" ? "Delivery" : "Pickup"}</strong></div>
+          </div>
+          <div class="total-bar" style="margin:0">
+            <span style="font-size:12.5px;font-weight:700;color:var(--muted)">Estimated Total</span>
+            <strong id="wizAsideTotal">${esc(fmtMoney(calc.total))}</strong>
+          </div>
+          <p class="muted" style="margin:10px 0 0;font-size:11.5px;line-height:1.4">Exact total is confirmed at the counter after reviewing your pages.</p>
+        </aside>
       </div>
     </div>
   `;
@@ -1425,8 +1501,11 @@ function renderPrintWizard(shop, payments) {
     });
   } else if (ws.step === 2) {
     const refreshEst = () => {
+      const formatted = fmtMoney(calcWizardTotals(shop, ws).total);
       const est = document.getElementById("wizEstTotal");
-      if (est) est.textContent = fmtMoney(calcWizardTotals(shop, ws).total);
+      const aside = document.getElementById("wizAsideTotal");
+      if (est) est.textContent = formatted;
+      if (aside) aside.textContent = formatted;
     };
     document.getElementById("bwPages").addEventListener("input", (e) => { ws.bwPages = Math.max(0, Number(e.target.value) || 0); refreshEst(); });
     document.getElementById("colorPages").addEventListener("input", (e) => { ws.colorPages = Math.max(0, Number(e.target.value) || 0); refreshEst(); });
@@ -1992,19 +2071,18 @@ async function renderOrders() {
   let refs = getSavedOrderRefs();
   appEl.innerHTML = `
     <div class="view-enter">
-      <div class="section-bar" style="margin-top:4px">
+      <div class="orders-top-bar">
         <div>
-          <h2>My Orders</h2>
+          <h2 style="margin:0;font-family:var(--font-display);font-size:22px;font-weight:800;letter-spacing:-0.02em">My Orders</h2>
           <p class="muted" style="margin:4px 0 0">${isDirectLanHost ? "Live counter status over Shop Wi-Fi." : "Live status, quotes, and chat with the shop counter."}</p>
         </div>
+        <form id="lookupOrderForm" class="hero-search-bar" style="margin:0;min-width:280px;max-width:440px;width:100%">
+          <input id="lookupCodeInput" type="text" maxlength="8" placeholder="Find order by 4-digit pickup code…" />
+          <button class="btn btn-primary btn-sm" type="submit">Find</button>
+        </form>
       </div>
-
-      <form id="lookupOrderForm" class="hero-search-bar" style="margin-bottom:18px;max-width:560px">
-        <input id="lookupCodeInput" type="text" maxlength="8" placeholder="Find order by 4-digit pickup code…" />
-        <button class="btn btn-primary btn-sm" type="submit">Find</button>
-      </form>
       <div id="lookupResultHost" style="margin-bottom:14px"></div>
-      <div id="ordersList" class="grid"></div>
+      <div id="ordersList" class="grid orders-grid"></div>
     </div>
   `;
 
@@ -2232,6 +2310,137 @@ async function renderOrders() {
   });
 }
 
+async function renderCloudFiles() {
+  stopLanMonitor();
+  clearOrderWatchers();
+  const cfg = getSupabaseConfig();
+  const ownerPrefix = currentUser?.uid ? `users/${currentUser.uid}` : "shared";
+
+  appEl.innerHTML = `
+    <div class="view-enter">
+      <div class="orders-top-bar">
+        <div>
+          <h2 style="margin:0;font-family:var(--font-display);font-size:22px;font-weight:800;letter-spacing:-0.02em">Cloud Files Vault</h2>
+          <p class="muted" style="margin:4px 0 0">Powered by free Supabase Storage — access uploaded print files from any phone or PC.</p>
+        </div>
+        <span class="badge ${cfg.configured ? "open" : "lunch"}">${cfg.configured ? `Bucket: ${esc(cfg.bucket)}` : "Awaiting Supabase Keys"}</span>
+      </div>
+
+      <div class="vault-layout">
+        <aside class="glass-card vault-upload-card">
+          <h3 style="margin:0 0 6px;font-family:var(--font-display);font-size:15.5px">Upload to Cloud</h3>
+          <p class="muted" style="margin:0 0 12px;font-size:12.5px">PDFs, Word docs, slides, and images stay synced everywhere via Supabase.</p>
+          <div class="dropzone" style="padding:22px 14px;margin-bottom:12px">
+            <input id="vaultFileInput" type="file" multiple ${cfg.configured ? "" : "disabled"} />
+            <div class="drop-icon" style="width:40px;height:40px">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </div>
+            <strong style="font-size:13px">${cfg.configured ? "Drop files or click to upload" : "Connect Supabase first"}</strong>
+            <div class="muted" style="font-size:11.5px;margin-top:4px">${cfg.configured ? "Synced to " + esc(cfg.bucket) : "Add URL & anon key in supabase-config.js"}</div>
+          </div>
+          <button id="vaultRefreshBtn" class="btn btn-outline btn-sm" type="button" style="width:100%" ${cfg.configured ? "" : "disabled"}>Refresh File List</button>
+          <div id="vaultUploadStatus" class="muted" style="margin-top:10px;font-size:12px"></div>
+        </aside>
+
+        <section>
+          ${!cfg.configured ? `
+            <div class="glass-card">
+              <h3 style="margin:0 0 8px;font-family:var(--font-display);font-size:17px">Connect Your Free Supabase Storage (2 minutes)</h3>
+              <p class="muted" style="margin:0 0 12px">Supabase gives you 1 GB free cloud storage (no paid Firebase Storage required).</p>
+              <div class="vault-setup-steps">
+                <strong>1.</strong> Sign up free at <code>https://supabase.com</code> and click <strong>New Project</strong>.<br/>
+                <strong>2.</strong> Open <strong>Storage → New Bucket</strong>, name it <code>printeasy-files</code>, and toggle <strong>Public bucket</strong> (or add RLS policies for read/write).<br/>
+                <strong>3.</strong> Open <strong>Project Settings → API</strong> and copy your <strong>Project URL</strong> and <strong>anon public key</strong>.<br/>
+                <strong>4.</strong> Add them to <code>webapp/supabase-config.js</code> (for Web) and AI Studio Secrets (<code>SUPABASE_URL</code>, <code>SUPABASE_ANON_KEY</code>) for Android.
+              </div>
+            </div>
+          ` : `
+            <div id="vaultFilesHost" class="vault-files-grid">
+              <div class="glass-card" style="grid-column:1/-1;text-align:center;padding:30px"><div class="spinner" style="margin:0 auto 10px"></div><p class="muted" style="margin:0">Loading cloud files…</p></div>
+            </div>
+          `}
+        </section>
+      </div>
+    </div>
+  `;
+
+  if (!cfg.configured) return;
+
+  const paintCloudFiles = async () => {
+    const host = document.getElementById("vaultFilesHost");
+    if (!host) return;
+    try {
+      const files = await listSupabaseFiles(ownerPrefix);
+      if (!files.length) {
+        host.innerHTML = `<div class="center-card" style="grid-column:1/-1;margin:0"><strong>No cloud files yet</strong><p class="muted">Upload a document on the left to sync it across your devices.</p></div>`;
+        return;
+      }
+      host.innerHTML = files.map((f) => {
+        const ext = (f.name.split(".").pop() || "FILE").slice(0, 4);
+        return `
+          <div class="glass-card vault-file-card">
+            <div style="display:flex;gap:10px;align-items:center">
+              <div class="vault-file-icon">${esc(ext)}</div>
+              <div style="flex:1;min-width:0">
+                <strong style="display:block;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</strong>
+                <span class="mono-tag">${esc(fmtSize(f.size))}</span>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:auto">
+              <a class="btn btn-secondary btn-sm" href="${esc(f.publicUrl)}" target="_blank" rel="noopener" style="flex:1">Open</a>
+              <button class="btn btn-outline btn-sm" type="button" data-copy-url="${esc(f.publicUrl)}">Copy Link</button>
+              <button class="btn btn-danger btn-sm" type="button" data-del-path="${esc(f.path)}">Delete</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      host.querySelectorAll("[data-copy-url]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          navigator.clipboard?.writeText(btn.getAttribute("data-copy-url") || "");
+          toast("Cloud link copied!");
+        });
+      });
+      host.querySelectorAll("[data-del-path]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const path = btn.getAttribute("data-del-path") || "";
+          if (!path || !window.confirm("Delete this file from Supabase Storage?")) return;
+          try {
+            await deleteSupabaseFile(path);
+            toast("Deleted from cloud.");
+            paintCloudFiles();
+          } catch (err) {
+            toast(err?.message || "Delete failed.");
+          }
+        });
+      });
+    } catch (err) {
+      host.innerHTML = `<div class="glass-card" style="grid-column:1/-1"><strong>Could not load files</strong><p class="muted" style="margin:6px 0 0">${esc(err?.message || "Check your Supabase bucket permissions.")}</p></div>`;
+    }
+  };
+
+  document.getElementById("vaultRefreshBtn")?.addEventListener("click", paintCloudFiles);
+  document.getElementById("vaultFileInput")?.addEventListener("change", async (e) => {
+    const picked = Array.from(e.target.files || []);
+    if (!picked.length) return;
+    const status = document.getElementById("vaultUploadStatus");
+    for (let i = 0; i < picked.length; i += 1) {
+      const file = picked[i];
+      if (status) status.textContent = `Uploading ${i + 1}/${picked.length}: ${file.name}…`;
+      try {
+        await uploadSupabaseFile(file, ownerPrefix);
+      } catch (err) {
+        toast(err?.message || `Failed to upload ${file.name}`);
+      }
+    }
+    if (status) status.textContent = `Uploaded ${picked.length} file${picked.length === 1 ? "" : "s"}!`;
+    e.target.value = "";
+    paintCloudFiles();
+  });
+
+  paintCloudFiles();
+}
+
 function render() {
   destroyMap();
   clearOrderWatchers();
@@ -2240,13 +2449,21 @@ function render() {
 
   const path = window.location.pathname || "/";
   const isOrders = path === "/orders";
+  const isFiles = path === "/files";
   document.querySelectorAll(".nav-link, .dock-item").forEach((el) => {
     const target = el.getAttribute("data-nav");
-    el.classList.toggle("active", (target === "/orders" && isOrders) || (target === "/" && !isOrders));
+    el.classList.toggle(
+      "active",
+      (target === "/orders" && isOrders) ||
+        (target === "/files" && isFiles) ||
+        (target === "/" && !isOrders && !isFiles)
+    );
   });
 
   if (isOrders) {
     renderOrders();
+  } else if (isFiles) {
+    renderCloudFiles();
   } else if (path.startsWith("/shop/")) {
     const code = decodeURIComponent(path.replace(/^\/shop\//, "").split("/")[0] || "");
     renderShopDetail(code);

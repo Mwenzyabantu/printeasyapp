@@ -118,8 +118,8 @@ fun CommandPaletteOverlay(
                 PaletteItem(
                     id = "act_new_agent",
                     group = "Quick Actions",
-                    title = "New Copilot Agent",
-                    subtitle = "Launch a parallel document & print assistant",
+                    title = "Open Copilot Panel",
+                    subtitle = "Toggle the non-obstructive Copilot assistant",
                     icon = Icons.Rounded.AutoAwesome,
                     keywords = "copilot ai agent new chat assistant",
                     onRun = onNewCopilotAgent,

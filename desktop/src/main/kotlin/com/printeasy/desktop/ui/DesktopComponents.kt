@@ -48,15 +48,17 @@ enum class DesktopTab(
     val section: String,
     val subtitle: String,
 ) {
-    DASHBOARD("Dashboard", "Overview", "Shop command center & live metrics"),
-    QUEUE("Queue", "Operations", "Synced incoming print orders"),
-    STUDIO("Studio", "Operations", "Zero-third-party-app PDF & print inspector"),
-    FILES("Files", "Operations", "Organized document vault & cost analyzer"),
-    SYNC("Sync", "Operations", "LAN & phone pairing workspace"),
-    COPILOT("Copilot", "AI & Team", "Parallel document & counter agents"),
-    STAFF("Staff", "AI & Team", "Owner-controlled privilege matrix"),
-    PRINTERS("Printers", "System", "Detected Windows print spoolers"),
-    AUDIT("Audit", "System", "Copilot action & security history"),
+    DASHBOARD("Home", "Main", "Overview and recent activity"),
+    CUSTOMER_PRINT("Print", "Main", "Quote and prepare documents to print"),
+    QUEUE("Orders", "Main", "Incoming and tracked print jobs"),
+    STUDIO("Studio", "Main", "Preview and print PDFs"),
+    FILES("Files", "Main", "Saved and synced documents"),
+    SYNC("Sync", "Main", "Connect your phone over Wi-Fi"),
+    STAFF("Team", "Manage", "Staff access and permissions"),
+    FOUNDER_OVERVIEW("Overview", "Main", "Platform health summary"),
+    PRINTERS("Printers", "Manage", "Default printers and print setup"),
+    AUDIT("Activity", "Manage", "History of Copilot actions"),
+    SETTINGS("Settings", "Manage", "Printers, rates, Copilot, and appearance"),
 }
 
 /**
