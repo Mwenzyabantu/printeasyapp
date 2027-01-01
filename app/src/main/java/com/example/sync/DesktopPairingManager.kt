@@ -139,6 +139,57 @@ object DesktopPairingManager {
         return cleanUrl to fallbackCode.trim()
     }
 
+    const val INTERNET_AUTO_SYNC_LIMIT_BYTES = 2L * 1024L * 1024L
+
+    private fun persistPairedDesktop(context: Context, info: PairedDesktopInfo) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_BASE_URL, info.baseUrl)
+            .putString(KEY_HOST_NAME, info.hostName)
+            .putString(KEY_PAIR_CODE, info.pairingCode)
+            .putString(KEY_STORAGE_PATH, info.storagePath)
+            .putLong(KEY_PAIRED_AT, info.pairedAtMillis)
+            .apply()
+    }
+
+    /**
+     * Zero-code, zero-QR auto-pair with a Print Easy Desktop running the same signed-in account.
+     */
+    suspend fun autoPairWithDesktop(
+        context: Context,
+        baseUrl: String,
+        accountHash: String,
+    ): Result<PairedDesktopInfo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanUrl = baseUrl.trim().trimEnd('/')
+            require(cleanUrl.startsWith("http://") || cleanUrl.startsWith("https://")) {
+                "Invalid Desktop address."
+            }
+            require(accountHash.isNotBlank()) { "Sign in first to auto-connect." }
+            val netMode = if (detectNetworkKind(context).isMeteredCellular) "MOBILE_DATA_RELAY" else "LAN_WIFI"
+            val payload = JSONObject()
+                .put("accountHash", accountHash)
+                .put("deviceId", deviceId(context))
+                .put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                .put("networkMode", netMode)
+                .toString()
+
+            val (httpCode, bodyText) = postJson("$cleanUrl/api/sync/auto-pair", payload)
+            if (httpCode !in 200..299) {
+                val errMsg = runCatching { JSONObject(bodyText).optString("error") }.getOrNull().orEmpty()
+                error(errMsg.ifBlank { "Auto-connect failed (HTTP $httpCode)" })
+            }
+            val json = JSONObject(bodyText)
+            val info = PairedDesktopInfo(
+                baseUrl = json.optString("url", cleanUrl).ifBlank { cleanUrl },
+                hostName = json.optString("hostName", "PrintEasy-PC"),
+                pairingCode = "AUTO",
+                storagePath = json.optString("storagePath", ""),
+            )
+            persistPairedDesktop(context, info)
+            info
+        }
+    }
+
     suspend fun pairWithDesktop(
         context: Context,
         rawUrlOrQr: String,
@@ -169,13 +220,7 @@ object DesktopPairingManager {
                 pairingCode = code,
                 storagePath = json.optString("storagePath", ""),
             )
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putString(KEY_BASE_URL, info.baseUrl)
-                .putString(KEY_HOST_NAME, info.hostName)
-                .putString(KEY_PAIR_CODE, info.pairingCode)
-                .putString(KEY_STORAGE_PATH, info.storagePath)
-                .putLong(KEY_PAIRED_AT, info.pairedAtMillis)
-                .apply()
+            persistPairedDesktop(context, info)
             info
         }
     }

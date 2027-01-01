@@ -61,6 +61,7 @@ import com.printeasy.desktop.data.DesktopDatabase
 import com.printeasy.desktop.data.StaffMemberPrivilegeProfile
 import com.printeasy.desktop.print.DetectedPrinter
 import com.printeasy.desktop.print.WindowsPrintService
+import com.printeasy.desktop.sync.DesktopAutoSyncEngine
 import com.printeasy.desktop.sync.DesktopSyncServer
 import com.printeasy.desktop.ui.AuditLogScreen
 import com.printeasy.desktop.ui.CommandPaletteOverlay
@@ -127,8 +128,19 @@ fun main() = application {
             runCatching { syncServer.start() }
         }
     }
+    LaunchedEffect(userSession?.email) {
+        DesktopAutoSyncEngine.updateAccountAndNetwork(
+            email = userSession?.email,
+            hostName = syncServer.hostName,
+            lanUrl = syncServer.pairingUrl(),
+            httpPort = 8090,
+        )
+    }
     DisposableEffect(Unit) {
-        onDispose { runCatching { syncServer.stop() } }
+        onDispose {
+            DesktopAutoSyncEngine.stop()
+            runCatching { syncServer.stop() }
+        }
     }
 
     val systemDark = remember { DesktopPreferences.detectSystemDarkTheme() }

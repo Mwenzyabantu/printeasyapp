@@ -130,6 +130,7 @@ import com.example.ui.screens.ShopOpsHubSheet
 import com.example.ui.theme.LocalStatusColors
 import com.example.viewmodel.ShopOwnerViewModel
 import com.example.viewmodel.ShopTab
+import com.example.sync.AutoConnectManager
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -148,15 +149,28 @@ fun ShopOwnerApp(viewModel: ShopOwnerViewModel) {
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             if (firebaseAuth.currentUser == null) {
+                AutoConnectManager.stop()
                 currentUid = null
             }
         }
         auth.addAuthStateListener(listener)
-        onDispose { auth.removeAuthStateListener(listener) }
+        onDispose {
+            auth.removeAuthStateListener(listener)
+        }
+    }
+
+    LaunchedEffect(currentUid) {
+        val email = auth.currentUser?.email
+        if (currentUid != null && !email.isNullOrBlank()) {
+            AutoConnectManager.start(context, email)
+        } else {
+            AutoConnectManager.stop()
+        }
     }
 
     val performSignOut: () -> Unit = {
         scope.launch {
+            AutoConnectManager.stop()
             signOutGoogleAndFirebase(context)
             RoleStore.clear(context)
             openBusinessSetup = false

@@ -1,23 +1,27 @@
 package com.example.ui.components
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -26,9 +30,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -49,10 +53,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.OrderEntity
+import com.example.sync.AutoConnectManager
+import com.example.sync.AutoConnectTransport
 import com.example.sync.DesktopPairingManager
 import com.example.sync.NetworkKind
-import com.example.sync.PairedDesktopInfo
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -68,9 +74,23 @@ private enum class SyncDatePreset(val label: String) {
     SPECIFIC_DAY("Pick Date"),
 }
 
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        String.format(Locale.US, "%d KB", (bytes / 1024L).coerceAtLeast(1L))
+    }
+}
+
 /**
- * Dialog for pairing Android with Print Easy Desktop (Windows), warning when on Mobile Data,
- * and selectively choosing which documents to sync by date range (defaults to ALL) + checkboxes.
+ * Clean, zero-code Phone <-> Desktop sync dialog.
+ * - Automatically connects when the same account is signed in on both devices (no code or QR needed).
+ * - On the same Wi-Fi/hotspot: all file sizes sync fast & free over LAN.
+ * - Over the Internet (different Wi-Fi or mobile data): small files (<= 2 MB) auto-sync;
+ *   large files (> 2 MB) stay flagged for manual sync to protect data bundles.
+ * - Manual IP + 6-digit pairing is kept collapsed by default for linking a different account.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,14 +104,19 @@ fun DesktopPairingDialog(
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
 
-    var paired by remember { mutableStateOf(DesktopPairingManager.loadPairedDesktop(context)) }
+    val autoState by AutoConnectManager.state.collectAsStateWithLifecycle()
     val networkKind = remember { DesktopPairingManager.detectNetworkKind(context) }
 
+    val paired = autoState.pairedDesktop ?: DesktopPairingManager.loadPairedDesktop(context)
+    val isConnected = autoState.transport != AutoConnectTransport.WAITING || paired != null
+    val isLanFast = autoState.transport == AutoConnectTransport.LAN_FAST && !networkKind.isMeteredCellular
+
+    var showManualPairing by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf(paired?.baseUrl ?: "192.168.1.") }
-    var codeInput by remember { mutableStateOf(paired?.pairingCode.orEmpty()) }
+    var codeInput by remember { mutableStateOf("") }
     var pairingBusy by remember { mutableStateOf(false) }
 
-    // Selective sync state (defaults to ALL local files!)
+    // Selective sync state (defaults to ALL local files)
     val localFileOrders = remember(orders) {
         orders.filter { o -> o.filePath?.let { File(it).exists() } == true }
             .sortedByDescending { it.createdAtMillis }
@@ -129,34 +154,49 @@ fun DesktopPairingDialog(
         selectedIds = matchingByDate.map { it.id }.toSet()
     }
 
+    val selectedOrders = matchingByDate.filter { it.id in selectedIds }
+    val selectedHasLargeFile = selectedOrders.any { ord ->
+        val size = ord.filePath?.let { File(it).length() } ?: 0L
+        AutoConnectManager.isLargeForInternet(size)
+    }
+
     var syncing by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var progressText by remember { mutableStateOf("") }
 
-    fun startSyncNow(target: PairedDesktopInfo) {
-        val toSend = matchingByDate.filter { it.id in selectedIds }
-        if (toSend.isEmpty()) {
+    fun startSyncNow(forceManualLarge: Boolean) {
+        if (selectedOrders.isEmpty()) {
             onMessage("Select at least one document to sync.")
             return
         }
         syncing = true
         scope.launch {
             var okCount = 0
-            toSend.forEachIndexed { idx, ord ->
-                progress = idx.toFloat() / toSend.size.toFloat()
-                progressText = "Sending ${idx + 1}/${toSend.size}: ${ord.fileName}"
-                val res = DesktopPairingManager.uploadOrderFileToDesktop(
+            var skippedLarge = 0
+            selectedOrders.forEachIndexed { idx, ord ->
+                progress = idx.toFloat() / selectedOrders.size.toFloat()
+                progressText = "Syncing ${idx + 1}/${selectedOrders.size}: ${ord.fileName}"
+                val res = AutoConnectManager.syncFileSmart(
                     context = context,
-                    desktop = target,
                     order = ord,
+                    forceManual = forceManualLarge,
                     deleteLocalAfterSync = deleteLocalAfterSync,
                 )
-                if (res.ok) okCount += 1
+                if (res.ok) {
+                    okCount += 1
+                } else if (res.message.contains("Large file", ignoreCase = true)) {
+                    skippedLarge += 1
+                }
             }
             progress = 1f
             syncing = false
             onSyncedUpdated()
-            onMessage("Synced $okCount of ${toSend.size} document(s) to ${target.hostName}.")
+            val summary = buildString {
+                append("Synced $okCount of ${selectedOrders.size} document(s)")
+                if (skippedLarge > 0) append(" ($skippedLarge large file(s) paused for manual sync)")
+                append(".")
+            }
+            onMessage(summary)
             onDismiss()
         }
     }
@@ -164,9 +204,23 @@ fun DesktopPairingDialog(
     AlertDialog(
         onDismissRequest = { if (!syncing && !pairingBusy) onDismiss() },
         title = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Icon(Icons.Rounded.Computer, contentDescription = null, tint = cs.primary)
-                Text("Phone ↔ Desktop Sync", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    "Phone ↔ Desktop Sync",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = { AutoConnectManager.triggerManualRefresh(context) },
+                    modifier = Modifier.testTag("desktop_sync_refresh_button"),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh connection")
+                }
             }
         },
         text = {
@@ -174,87 +228,101 @@ fun DesktopPairingDialog(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Network status + cellular warning
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (networkKind.isMeteredCellular) cs.errorContainer else cs.secondaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Auto-connect status banner
+                val bannerColor = when {
+                    isLanFast -> cs.primaryContainer.copy(alpha = 0.75f)
+                    autoState.transport == AutoConnectTransport.INTERNET_RELAY -> cs.secondaryContainer.copy(alpha = 0.8f)
+                    networkKind.isMeteredCellular -> cs.errorContainer
+                    else -> cs.surfaceVariant
+                }
+                val bannerIcon = when {
+                    isLanFast -> Icons.Rounded.Wifi
+                    autoState.transport == AutoConnectTransport.INTERNET_RELAY -> Icons.Rounded.CloudDone
+                    networkKind.isMeteredCellular -> Icons.Rounded.Warning
+                    else -> Icons.Rounded.Wifi
+                }
+                val bannerTitle = when {
+                    isLanFast -> "Connected on Wi-Fi${paired?.hostName?.let { " · $it" }.orEmpty()}"
+                    autoState.transport == AutoConnectTransport.INTERNET_RELAY ->
+                        "Connected via Internet${autoState.cloudPeers.firstOrNull()?.deviceName?.let { " · $it" }.orEmpty()}"
+                    else -> "Auto-connect ready"
+                }
+                val bannerSubtitle = when {
+                    isLanFast -> "Same network detected — all file sizes sync fast and free."
+                    autoState.transport == AutoConnectTransport.INTERNET_RELAY ->
+                        "Small files (≤ 2 MB) sync automatically. Large files wait for your tap."
+                    networkKind.isMeteredCellular ->
+                        "On mobile data. Sign in on your PC to connect automatically; large files stay manual."
+                    else -> "Sign in with the same account on Print Easy Desktop — connects automatically."
+                }
+
+                Surface(shape = RoundedCornerShape(12.dp), color = bannerColor, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon(
-                            if (networkKind.isMeteredCellular) Icons.Rounded.Warning else Icons.Rounded.Wifi,
+                            bannerIcon,
                             contentDescription = null,
-                            tint = if (networkKind.isMeteredCellular) cs.error else cs.primary,
-                            modifier = Modifier.size(18.dp),
+                            tint = if (networkKind.isMeteredCellular && !isLanFast) cs.error else cs.primary,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Text(
-                            text = if (networkKind.isMeteredCellular) {
-                                "On Mobile Data — sending large files may use your data bundle. Connect both devices to the same Wi-Fi or turn on your hotspot for fast, free transfers."
-                            } else {
-                                networkKind.label
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(bannerTitle, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            Text(bannerSubtitle, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        }
                     }
                 }
 
-                if (paired == null) {
-                    Text(
-                        "Open Print Easy Desktop → Sync tab on your laptop and enter its address and 6-digit code (or paste the QR text).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = { urlInput = it },
-                        label = { Text("Desktop Address or QR Text") },
-                        placeholder = { Text("192.168.1.25:8090") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("desktop_pair_url_input"),
-                    )
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = { codeInput = it.filter(Char::isDigit).take(6) },
-                        label = { Text("6-Digit Pairing Code") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("desktop_pair_code_input"),
-                    )
-                    Button(
-                        onClick = {
-                            pairingBusy = true
-                            scope.launch {
-                                DesktopPairingManager.pairWithDesktop(context, urlInput, codeInput)
-                                    .onSuccess { info ->
-                                        paired = info
-                                        onMessage("Paired with ${info.hostName}!")
-                                    }
-                                    .onFailure { err ->
-                                        onMessage(err.message ?: "Pairing failed.")
-                                    }
-                                pairingBusy = false
-                            }
-                        },
-                        enabled = !pairingBusy,
-                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("desktop_pair_confirm_button"),
+                // If connected to a desktop, show quick disconnect option without clutter
+                if (paired != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (pairingBusy) "Connecting…" else "Pair with Desktop")
-                    }
-                } else {
-                    Surface(shape = RoundedCornerShape(12.dp), color = cs.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Paired: ${paired!!.hostName}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold))
-                                Text(paired!!.baseUrl, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                            }
-                            TextButton(onClick = {
-                                DesktopPairingManager.unpair(context)
-                                paired = null
-                            }) { Text("Unpair") }
+                        Text(
+                            if (paired.pairingCode == "AUTO") "Auto-linked via your account" else "Linked: ${paired.hostName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                        TextButton(onClick = {
+                            DesktopPairingManager.unpair(context)
+                            AutoConnectManager.refreshPairedFromPrefs(context)
+                        }) {
+                            Text("Unlink")
                         }
                     }
+                }
 
+                // Pending large files discovered over Internet relay (> 2 MB)
+                if (autoState.pendingLargeFiles.isNotEmpty() && !isLanFast) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = cs.tertiaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "${autoState.pendingLargeFiles.size} large cloud file(s) waiting (> 2 MB)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                            autoState.pendingLargeFiles.take(3).forEach { f ->
+                                Text(
+                                    "• ${f.name} (${formatFileSize(f.sizeBytes)})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isConnected) {
                     HorizontalDivider()
-                    Text("Choose Documents to Send to Desktop", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                    Text("Documents to Sync", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SyncDatePreset.entries.forEach { preset ->
                             FilterChip(
@@ -295,10 +363,12 @@ fun DesktopPairingDialog(
                     }
 
                     if (matchingByDate.isEmpty()) {
-                        Text("No phone-stored documents match this date filter.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Text("No phone-stored documents match this filter.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             matchingByDate.forEach { ord ->
+                                val sizeBytes = ord.filePath?.let { File(it).length() } ?: 0L
+                                val isLarge = AutoConnectManager.isLargeForInternet(sizeBytes)
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Checkbox(
                                         checked = ord.id in selectedIds,
@@ -309,9 +379,12 @@ fun DesktopPairingDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(ord.fileName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            "#${ord.pickupCode} · ${ord.customerName} · ${SimpleDateFormat("MMM d", Locale.US).format(Date(ord.createdAtMillis))}",
+                                            buildString {
+                                                append("#${ord.pickupCode} · ${formatFileSize(sizeBytes)}")
+                                                if (!isLanFast && isLarge) append(" · Manual over Internet")
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onSurfaceVariant,
+                                            color = if (!isLanFast && isLarge) cs.error else cs.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -322,7 +395,7 @@ fun DesktopPairingDialog(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Keep on Desktop only", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold))
-                            Text("Remove phone copy after Desktop confirms receipt", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            Text("Remove phone copy after sync succeeds", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         }
                         Switch(checked = deleteLocalAfterSync, onCheckedChange = { deleteLocalAfterSync = it })
                     }
@@ -332,16 +405,80 @@ fun DesktopPairingDialog(
                         Text(progressText, style = MaterialTheme.typography.labelSmall, color = cs.primary)
                     }
                 }
+
+                // Collapsed manual pairing fallback (different account or blocked broadcast)
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clickable { showManualPairing = !showManualPairing }
+                        .testTag("desktop_manual_pair_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Connect manually (different account)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Icon(
+                        if (showManualPairing) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showManualPairing) "Hide manual pairing" else "Show manual pairing",
+                        tint = cs.onSurfaceVariant,
+                    )
+                }
+
+                AnimatedVisibility(visible = showManualPairing) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = urlInput,
+                            onValueChange = { urlInput = it },
+                            label = { Text("Desktop Address or QR Text") },
+                            placeholder = { Text("192.168.1.25:8090") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("desktop_pair_url_input"),
+                        )
+                        OutlinedTextField(
+                            value = codeInput,
+                            onValueChange = { codeInput = it.filter(Char::isDigit).take(6) },
+                            label = { Text("6-Digit Pairing Code") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("desktop_pair_code_input"),
+                        )
+                        Button(
+                            onClick = {
+                                pairingBusy = true
+                                scope.launch {
+                                    DesktopPairingManager.pairWithDesktop(context, urlInput, codeInput)
+                                        .onSuccess { info ->
+                                            AutoConnectManager.refreshPairedFromPrefs(context)
+                                            onMessage("Paired with ${info.hostName}!")
+                                            showManualPairing = false
+                                        }
+                                        .onFailure { err ->
+                                            onMessage(err.message ?: "Pairing failed.")
+                                        }
+                                    pairingBusy = false
+                                }
+                            },
+                            enabled = !pairingBusy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("desktop_pair_confirm_button"),
+                        ) {
+                            Text(if (pairingBusy) "Connecting…" else "Pair Manually")
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            if (paired != null) {
+            if (isConnected) {
                 Button(
                     onClick = {
-                        if (networkKind == NetworkKind.CELLULAR) {
+                        if (!isLanFast && (networkKind == NetworkKind.CELLULAR || selectedHasLargeFile)) {
                             showDataWarningConfirm = true
                         } else {
-                            startSyncNow(paired!!)
+                            startSyncNow(forceManualLarge = true)
                         }
                     },
                     enabled = !syncing && selectedIds.isNotEmpty(),
@@ -356,21 +493,30 @@ fun DesktopPairingDialog(
         },
     )
 
-    if (showDataWarningConfirm && paired != null) {
+    if (showDataWarningConfirm) {
         AlertDialog(
             onDismissRequest = { showDataWarningConfirm = false },
-            title = { Text("You're on Mobile Data") },
+            title = { Text("Confirm Internet Sync") },
             text = {
-                Text("Sending ${selectedIds.size} document(s) over mobile data may use your bundle. For fast, free transfers, connect both devices to the same Wi-Fi or turn on your phone's hotspot.")
+                Text(
+                    if (selectedHasLargeFile) {
+                        "One or more selected files are over 2 MB. Sending them over the Internet may use your data bundle. Connect both devices to the same Wi-Fi for fast, free syncing, or send manually now."
+                    } else {
+                        "You are on mobile data. Send these ${selectedIds.size} small document(s) via the Internet now?"
+                    },
+                )
             },
             confirmButton = {
                 Button(onClick = {
                     showDataWarningConfirm = false
-                    startSyncNow(paired!!)
-                }) { Text("Send Anyway") }
+                    startSyncNow(forceManualLarge = true)
+                }) { Text("Sync Now") }
             },
             dismissButton = {
-                TextButton(onClick = { showDataWarningConfirm = false }) { Text("Connect Wi-Fi First") }
+                TextButton(onClick = {
+                    showDataWarningConfirm = false
+                    startSyncNow(forceManualLarge = false)
+                }) { Text("Small Files Only") }
             },
         )
     }

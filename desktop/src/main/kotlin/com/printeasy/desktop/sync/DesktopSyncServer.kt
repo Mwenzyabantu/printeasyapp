@@ -87,9 +87,57 @@ class DesktopSyncServer(
                         put("hostName", hostName)
                         put("url", pairingUrl())
                         put("storagePath", db.storageDir.absolutePath)
-                        put("requiresPairingCode", true)
+                        put("requiresPairingCode", false)
+                        put("supportsAutoPair", true)
                     }
                     call.respondText(payload.toString(), ContentType.Application.Json)
+                }
+
+                // Zero-code, zero-QR auto-pair when the signed-in phone shares the same account email hash.
+                post("/api/sync/auto-pair") {
+                    val body = runCatching { json.decodeFromString<JsonObject>(call.receiveText()) }.getOrNull()
+                    val accountHash = body?.get("accountHash")?.jsonPrimitive?.content.orEmpty()
+                    val deviceId = body?.get("deviceId")?.jsonPrimitive?.content.orEmpty().ifBlank { UUID.randomUUID().toString() }
+                    val deviceName = body?.get("deviceName")?.jsonPrimitive?.content.orEmpty().ifBlank { "Android Phone" }
+                    val networkMode = body?.get("networkMode")?.jsonPrimitive?.content.orEmpty()
+                        .ifBlank { SyncConnectionMode.LAN_WIFI.name }
+
+                    if (!DesktopAutoSyncEngine.matchesAccountHash(accountHash)) {
+                        call.respondText(
+                            buildJsonObject {
+                                put("ok", false)
+                                put("error", "Different account signed in on Desktop.")
+                            }.toString(),
+                            ContentType.Application.Json,
+                            HttpStatusCode.Unauthorized,
+                        )
+                        return@post
+                    }
+
+                    val device = PairedDeviceRecord(
+                        deviceId = deviceId,
+                        deviceName = deviceName,
+                        lastIpAddress = call.request.header("X-Forwarded-For") ?: "",
+                        connectionMode = networkMode,
+                        lastSeenAtMillis = System.currentTimeMillis(),
+                    )
+                    db.upsertPairedDevice(device)
+                    if (networkMode == SyncConnectionMode.LAN_WIFI.name) {
+                        DesktopAutoSyncEngine.markLanPeerActive()
+                    }
+                    logEvent("paired", "Auto-connected with $deviceName (${if (networkMode == SyncConnectionMode.LAN_WIFI.name) "Same Wi-Fi" else "Internet"})")
+                    onDataChanged()
+
+                    call.respondText(
+                        buildJsonObject {
+                            put("ok", true)
+                            put("hostName", hostName)
+                            put("deviceId", deviceId)
+                            put("url", pairingUrl())
+                            put("storagePath", db.storageDir.absolutePath)
+                        }.toString(),
+                        ContentType.Application.Json,
+                    )
                 }
 
                 post("/api/pair/confirm") {
